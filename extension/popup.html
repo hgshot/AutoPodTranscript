@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AutoPodTranscript</title>
+  <style>
+    body {
+      width: 360px;
+      margin: 0;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+      background: #0f1115;
+      color: #e6e8ec;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      color: #9aa0aa;
+      margin-top: 8px;
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid #2b303a;
+      border-radius: 6px;
+      background: #171a21;
+      color: #e6e8ec;
+      padding: 7px 9px;
+      font-size: 12px;
+    }
+    button {
+      margin-top: 10px;
+      width: 100%;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #e8a84a;
+      color: #14120f;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary {
+      background: #232833;
+      color: #e6e8ec;
+      margin-top: 6px;
+    }
+    #status {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #9aa0aa;
+      white-space: pre-wrap;
+    }
+    #resultBox { display: none; margin-top: 10px; }
+    #markdown { height: 150px; font-family: ui-monospace, monospace; font-size: 11px; }
+    .row { display: flex; gap: 6px; }
+    .row button { margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>🎙️ AutoPodTranscript</h1>
+
+  <label for="apiBase">云端服务地址</label>
+  <input id="apiBase" type="url" placeholder="https://autopod-transcript.cloud.run" />
+
+  <label for="podUrl">当前播客链接（可手动粘贴小宇宙 / Apple / RSS）</label>
+  <input id="podUrl" type="url" placeholder="https://www.xiaoyuzhoufm.com/episode/..." />
+
+  <label for="provider">转录引擎</label>
+  <select id="provider">
+    <option value="auto">自动（≤24MB 优先 Groq，长音频走 Gemini）</option>
+    <option value="gemini">Google AI Studio (Gemini 原生音频)</option>
+    <option value="groq">Groq Whisper (极速逐字稿)</option>
+  </select>
+
+  <button id="processBtn">一键解析并生成文稿</button>
+  <div id="status">就绪</div>
+
+  <div id="resultBox">
+    <label for="markdown">结果 Markdown（可直接粘贴到 Gemini / 其他 Agent）</label>
+    <textarea id="markdown" readonly></textarea>
+    <div class="row">
+      <button id="copyBtn" class="secondary">复制 Markdown</button>
+      <button id="openDriveBtn" class="secondary" style="display:none;">打开 Google Doc</button>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

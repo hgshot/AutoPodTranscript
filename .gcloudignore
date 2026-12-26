@@ -1,0 +1,14 @@
+.git/
+.env*
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+tests/
+client_secrets.json
+token.json
+Podcast_Downloads/
+*.db
+.coverage

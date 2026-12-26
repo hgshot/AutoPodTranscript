@@ -1,4 +1,73 @@
-🎙️ 播客逐字稿转换器 (AutoPodTranscript)
+🎙️ 播客逐字稿转换器 (AutoPodTranscript v2)
+AutoPodTranscript 已升级为**云端优先**的播客解析与逐字稿服务，支持直接丢入 **小宇宙 / Apple Podcasts / RSS / 音频直链**，跳过手动找 RSS 与慢速本地转录，同时打通：
+- **MCP Agent**（内置 `POST /mcp` JSON-RPC 端点：Antigravity / Claude / Cursor 等）
+- **浏览器插件**（`extension/` Manifest V3 一键解析、复制 Markdown / 打开 Google Doc）
+- **手机端 Gemini App**（iOS 快捷指令 / 分享调用云端 → 自动备份到 Google Drive / Google Doc → 在 Gemini App 中 `@Google Drive` 讨论）
+- **双免费层 AI 转录后端**：Google AI Studio (`GEMINI_API_KEY`) + Groq Whisper (`GROQ_API_KEY`)，`auto` 模式自动切换与回退。
+
+> 下方完整保留了原有的本地批量 RSS 下载脚本（`autopod.py`）说明。
+
+## 🌐 在线服务地址
+- **主域名**：`https://autopod-transcript.cloud.run`
+- **默认备用域名**：`https://autopod-transcript-498523907656.asia-south1.run.app`
+- **MCP 端点**：`https://autopod-transcript.cloud.run/mcp`
+- **健康检查**：`https://autopod-transcript.cloud.run/health`
+
+## 🚀 v2 云端架构与接口
+
+| 接口 | 说明 |
+| :--- | :--- |
+| `GET /health` | 健康检查与转录后端配置状态 |
+| `POST /api/resolve` | 解析小宇宙 / Apple Podcasts / RSS 链接，提取标题、Shownotes、音频直链（免 Key） |
+| `POST /api/process` | 单集解析 + 官方字幕短路 / AI 转录 + 缓存 + 可选 Google Drive / Doc 备份（支持 `async_mode: true`） |
+| `GET /api/jobs/{job_id}` | 查询异步任务状态与结果 |
+| `GET /api/items` | 列出最近已缓存的单集记录 |
+| `POST /mcp` | 内置 MCP HTTP 端点（工具：`resolve_podcast`、`get_podcast_transcript`、`list_recent_podcasts`） |
+
+### 环境变量
+- `GEMINI_API_KEY`：Google AI Studio API Key（支持原生音频理解，适合长播客）
+- `GROQ_API_KEY`：Groq API Key（`whisper-large-v3-turbo` 极速逐字稿，≤24MB 优先走 Groq）
+- `GEMINI_MODEL`（可选，默认 `gemini-2.5-flash`）
+- `GROQ_WHISPER_MODEL`（可选，默认 `whisper-large-v3-turbo`）
+- `DRIVE_FOLDER_ID`（可选，默认备份目录）
+
+### 三种使用场景
+
+#### 1. MCP Agent（Antigravity / Claude / Cursor）
+```json
+{
+  "mcpServers": {
+    "autopod": {
+      "url": "https://autopod-transcript.cloud.run/mcp"
+    }
+  }
+}
+```
+
+#### 2. 浏览器插件使用
+1. 打开 Chrome / Edge 的 `chrome://extensions/`，开启「开发者模式」。
+2. 点击「加载已解压的扩展程序」，选择本仓库的 `extension/` 目录。
+3. 在插件弹窗填写 `https://autopod-transcript.cloud.run`，打开小宇宙 / Apple Podcasts 单集页即可一键解析。
+
+#### 3. 手机端 Gemini App（快捷指令 → Google Doc）
+1. 在小宇宙 / Apple Podcasts 点击「分享」。
+2. 快捷指令向 `https://autopod-transcript.cloud.run/api/process` 发送 `POST`，请求体：
+   ```json
+   { "url": "<分享的链接>", "save_to_drive": true, "as_google_doc": true }
+   ```
+   并在 Header 传入你的 Google OAuth Bearer Token。
+3. 完成后自动写入 Google Doc，在手机 Gemini App 中 `@Google Drive` 选中该文档即可讨论。
+
+### 本地运行云端服务
+```bash
+pip install -r requirements-cloud.txt
+export GEMINI_API_KEY="your-key"   # 或 GROQ_API_KEY
+python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+---
+
+## 原有本地批量流水线 (v1 `autopod.py`)
 AutoPodTranscript 是一套自动化播客处理流水线工具。支持通过 RSS 源批量提取并高速下载播客音频至本地硬盘，构建个人数字资产库。通过高度模块化设计，下载完成后可选择自动同步至 Google Drive 进行云端备份，或接入本地 AI 模型生成逐字稿，作为构建“听觉笔记系统”的前置引擎。
 
 ✨ 核心特性
