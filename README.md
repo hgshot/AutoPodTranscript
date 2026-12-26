@@ -1,4 +1,6 @@
-# 🎙️ 播客逐字稿工作台 (AutoPodTranscript v3)
+<p align="center"><img src="assets/icon.svg" alt="AutoPodTranscript" width="76" height="76" /></p>
+
+# 播客逐字稿工作台 (AutoPodTranscript v3)
 
 AutoPodTranscript 是一套面向**个人自部署、严格私有鉴权**的播客链接解析与逐字稿工作台：
 - **双 Tab 网页端**：公开静态 `关于 (About)` Tab + 仅限白名单 Google 账号登录的 `控制台 (Console)` Tab

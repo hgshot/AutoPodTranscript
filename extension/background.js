@@ -17,9 +17,7 @@ async function saveActiveJob(patch) {
 function notifyDone(title, message, apiBase) {
   chrome.notifications.create({
     type: "basic",
-    iconUrl: "data:image/svg+xml;utf8," + encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#e8a84a"/><text x="50%" y="56%" font-size="34" text-anchor="middle" dominant-baseline="middle">🎙</text></svg>'
-    ),
+    iconUrl: chrome.runtime.getURL("icons/icon128.png"),
     title,
     message,
   });

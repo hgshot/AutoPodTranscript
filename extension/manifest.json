@@ -1,15 +1,27 @@
 {
   "manifest_version": 3,
   "name": "AutoPodTranscript Helper",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "智能识别小宇宙 / Apple Podcasts / RSS 播客链接，实时分步进度、桌面通知、云端历史记录与 Markdown 下载。",
   "permissions": ["activeTab", "storage", "notifications", "alarms"],
   "host_permissions": ["https://*/*", "http://*/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_title": "AutoPodTranscript 播客工作台",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

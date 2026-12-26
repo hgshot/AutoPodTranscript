@@ -18,9 +18,10 @@
     header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
     .brand { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
     .mic {
-      width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
-      display: flex; align-items: center; justify-content: center; font-size: 14px;
+      width: 28px; height: 28px; border-radius: 7px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
     }
+    .mic img { width: 100%; height: 100%; display: block; }
     .dot-status { font-size: 11px; color: var(--muted); }
     .dot-status.ok { color: var(--success); }
     .tabs {
@@ -88,7 +89,7 @@
 <body>
   <header>
     <div class="brand">
-      <div class="mic">🎙️</div>
+      <div class="mic"><img src="icons/icon.svg" alt="AutoPodTranscript" /></div>
       <span>AutoPodTranscript</span>
     </div>
     <span class="dot-status" id="connBadge">未配置</span>

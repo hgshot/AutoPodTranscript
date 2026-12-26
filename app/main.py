@@ -141,6 +141,7 @@ def _render_share_html(ep: dict[str, Any]) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex,nofollow" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <title>{title} — AutoPodTranscript 分享稿</title>
   <style>
     :root {{ --bg:#0d0f12; --card:#15181d; --border:#2a2f37; --text:#e4e6ea; --muted:#8b919a; --accent:#e8a84a; }}
@@ -188,6 +189,17 @@ def root() -> Any:
     if index_path.exists():
         return FileResponse(index_path)
     return {"service": "AutoPodTranscript Cloud", "status": "ok"}
+
+
+@app.get("/icon.svg", include_in_schema=False)
+def icon_svg() -> Any:
+    return FileResponse(BASE_DIR / "assets" / "icon.svg", media_type="image/svg+xml")
+
+
+@app.get("/icon128.png", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+def icon_png() -> Any:
+    return FileResponse(BASE_DIR / "assets" / "icon128.png", media_type="image/png")
 
 
 @app.get("/health")
