@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
   "name": "AutoPodTranscript Helper",
-  "version": "1.0.0",
-  "description": "一键解析小宇宙、Apple Podcasts 或 RSS 播客链接并生成逐字稿，支持复制到 Gemini / 备份到 Google Docs。",
-  "permissions": ["activeTab", "storage"],
+  "version": "3.0.0",
+  "description": "智能识别小宇宙 / Apple Podcasts / RSS 播客链接，实时分步进度、桌面通知、云端历史记录与 Markdown 下载。",
+  "permissions": ["activeTab", "storage", "notifications", "alarms"],
   "host_permissions": ["https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
-    "default_title": "解析当前播客",
+    "default_title": "AutoPodTranscript 播客工作台",
     "default_popup": "popup.html"
   }
 }

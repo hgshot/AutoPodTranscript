@@ -26,3 +26,4 @@ Thumbs.db
 vendor/
 *.db
 .firebaserc
+firebase-applet-config.json

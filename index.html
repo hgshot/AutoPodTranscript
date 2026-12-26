@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AutoPodTranscript v2 — 私有播客链接解析与逐字稿服务</title>
+  <title>AutoPodTranscript — 私有播客工作台与解析服务</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -12,485 +12,1189 @@
       --bg-deep: #0d0f12;
       --bg-card: #15181d;
       --bg-elevated: #1c2026;
+      --bg-input: #101318;
       --accent: #e8a84a;
       --accent-dim: #c48d3a;
       --text: #e4e6ea;
       --text-muted: #8b919a;
       --border: #2a2f37;
       --success: #5cb87a;
+      --danger: #e06c75;
       --radius: 12px;
       --radius-sm: 8px;
     }
-
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
       background: var(--bg-deep);
       color: var(--text);
       min-height: 100vh;
-      line-height: 1.65;
+      line-height: 1.6;
       overflow-x: hidden;
     }
-
-    .noise {
-      position: fixed;
-      inset: 0;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
-      pointer-events: none;
-      z-index: 0;
+    .orb {
+      position: fixed; width: 520px; height: 520px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(232,168,74,0.09) 0%, transparent 70%);
+      top: -180px; right: -140px; pointer-events: none; z-index: 0;
     }
-
-    .gradient-orb {
-      position: fixed;
-      width: 60vw;
-      height: 60vw;
-      max-width: 520px;
-      max-height: 520px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(232,168,74,0.12) 0%, transparent 70%);
-      top: -20%;
-      right: -15%;
-      pointer-events: none;
-      z-index: 0;
+    .orb2 {
+      position: fixed; width: 380px; height: 380px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(92,184,122,0.06) 0%, transparent 70%);
+      bottom: -140px; left: -100px; pointer-events: none; z-index: 0;
     }
-
-    .gradient-orb-2 {
-      width: 40vw;
-      height: 40vw;
-      max-width: 340px;
-      max-height: 340px;
-      background: radial-gradient(circle, rgba(92,184,122,0.08) 0%, transparent 70%);
-      bottom: -10%;
-      left: -10%;
-      top: auto;
-      right: auto;
-    }
-
-    .container {
-      position: relative;
-      z-index: 1;
-      max-width: 820px;
-      margin: 0 auto;
-      padding: 3rem 1.5rem 4rem;
-    }
-
-    header {
-      text-align: center;
-      margin-bottom: 2.75rem;
-    }
-
-    .logo {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.7rem;
-      margin-bottom: 0.9rem;
-    }
-
-    .logo-icon {
-      width: 48px;
-      height: 48px;
-      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dim) 100%);
-      border-radius: var(--radius);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.5rem;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      padding: 0.22rem 0.7rem;
-      font-size: 0.75rem;
-      font-weight: 500;
-      border-radius: 999px;
-      background: rgba(92,184,122,0.12);
-      color: var(--success);
-      border: 1px solid rgba(92,184,122,0.28);
-      margin-bottom: 0.9rem;
-    }
-
-    h1 {
-      font-size: 1.85rem;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-      color: var(--text);
-    }
-
-    .tagline {
-      font-size: 0.95rem;
-      color: var(--text-muted);
-      margin-top: 0.5rem;
-    }
-
-    .section-title {
-      font-size: 0.8rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--text-muted);
-      margin: 2.25rem 0 0.9rem;
-    }
-
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 1.4rem 1.5rem;
-      margin-bottom: 1.25rem;
-    }
-
-    .card p {
-      color: var(--text-muted);
-      font-size: 0.92rem;
-    }
-
-    .notice {
-      margin-top: 0.95rem;
-      padding: 0.85rem 1rem;
-      border-radius: var(--radius-sm);
-      background: rgba(232,168,74,0.08);
-      border: 1px solid rgba(232,168,74,0.3);
-      font-size: 0.84rem;
-      color: var(--text);
-    }
-
-    .live-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.6rem;
-      margin-top: 1rem;
-    }
-
-    .pill-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      padding: 0.42rem 0.85rem;
-      font-size: 0.82rem;
-      font-family: "JetBrains Mono", monospace;
-      color: var(--text);
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      text-decoration: none;
-      transition: border-color 0.2s, color 0.2s;
-    }
-
-    .pill-link:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-      text-decoration: none;
-    }
-
-    .features {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 0.75rem;
-    }
-
-    .feature {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.85rem;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 1rem 1.1rem;
-      transition: border-color 0.2s, background 0.2s;
-    }
-
-    .feature:hover {
-      border-color: var(--accent-dim);
-      background: var(--bg-elevated);
-    }
-
-    .feature-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: var(--radius-sm);
-      background: var(--bg-elevated);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.05rem;
-      flex-shrink: 0;
-    }
-
-    .feature h3 {
-      font-size: 0.92rem;
-      font-weight: 600;
-      margin-bottom: 0.2rem;
-    }
-
-    .feature p {
-      font-size: 0.82rem;
-      color: var(--text-muted);
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.84rem;
-    }
-
-    th, td {
-      text-align: left;
-      padding: 0.65rem 0.75rem;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-
-    th {
-      color: var(--text-muted);
-      font-weight: 500;
-      font-size: 0.78rem;
-    }
-
-    tr:last-child td { border-bottom: none; }
-
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
     code {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.8rem;
-      color: var(--accent);
-      background: rgba(232,168,74,0.08);
-      padding: 0.1rem 0.35rem;
-      border-radius: 4px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.8em;
+      color: var(--accent); background: rgba(232,168,74,0.1);
+      padding: 0.1rem 0.35rem; border-radius: 4px;
     }
-
     pre {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 0.78rem;
-      color: var(--accent);
-      background: var(--bg-deep);
-      padding: 0.95rem 1rem;
-      border-radius: var(--radius-sm);
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      margin-top: 0.7rem;
-      line-height: 1.55;
+      font-family: "JetBrains Mono", monospace; font-size: 0.78rem;
+      color: var(--accent); background: var(--bg-input);
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 0.9rem 1rem; overflow-x: auto; line-height: 1.55; margin-top: 0.65rem;
     }
 
-    pre span.comment {
-      color: var(--text-muted);
+    /* Header */
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      backdrop-filter: blur(12px);
+      background: rgba(13,15,18,0.88);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1180px; margin: 0 auto; padding: 0.75rem 1.25rem;
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    }
+    .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; font-size: 1rem; }
+    .brand-icon {
+      width: 32px; height: 32px; border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-dim));
+      display: flex; align-items: center; justify-content: center; font-size: 1rem;
+    }
+    .ver-pill {
+      font-size: 0.68rem; padding: 0.1rem 0.45rem; border-radius: 999px;
+      background: rgba(232,168,74,0.14); color: var(--accent);
+      border: 1px solid rgba(232,168,74,0.3); font-family: "JetBrains Mono", monospace;
+    }
+    .nav-tabs { display: flex; gap: 0.35rem; }
+    .nav-tab {
+      background: transparent; color: var(--text-muted); border: none;
+      padding: 0.45rem 0.95rem; border-radius: 8px; cursor: pointer;
+      font-size: 0.88rem; font-weight: 500; transition: all 0.15s;
+    }
+    .nav-tab:hover { color: var(--text); background: var(--bg-elevated); }
+    .nav-tab.active {
+      color: var(--accent); background: rgba(232,168,74,0.1);
+      box-shadow: inset 0 -2px 0 var(--accent);
+    }
+    .auth-area { display: flex; align-items: center; gap: 0.5rem; }
+    .user-pill {
+      display: flex; align-items: center; gap: 0.45rem;
+      background: var(--bg-card); border: 1px solid var(--border);
+      padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.8rem;
+    }
+    .user-pill img { width: 20px; height: 20px; border-radius: 50%; }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+      border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text);
+      padding: 0.5rem 0.9rem; border-radius: var(--radius-sm);
+      font-size: 0.84rem; font-weight: 500; cursor: pointer; white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent-dim); color: var(--accent); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent); color: #14120f; border-color: var(--accent); font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { opacity: 0.92; color: #14120f; }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+    .btn-sm { padding: 0.34rem 0.65rem; font-size: 0.76rem; }
+    .gsi-btn {
+      display: inline-flex; align-items: center; gap: 0.55rem;
+      background: #fff; color: #1f1f1f; border: 1px solid #dadce0;
+      padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.84rem; font-weight: 500; cursor: pointer;
+    }
+    .gsi-btn:hover { background: #f6f8fa; }
+    input[type="text"], input[type="url"], select, textarea {
+      background: var(--bg-input); color: var(--text); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 0.58rem 0.85rem; font-size: 0.86rem; outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent-dim); }
+
+    /* Container & Cards */
+    .container {
+      position: relative; z-index: 1;
+      max-width: 1180px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem;
+    }
+    .narrow { max-width: 840px; margin: 0 auto; }
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1.25rem 1.35rem; margin-bottom: 1.15rem;
+    }
+    .muted { color: var(--text-muted); font-size: 0.84rem; }
+    .hidden { display: none !important; }
+    .banner {
+      padding: 0.75rem 1rem; border-radius: var(--radius-sm); font-size: 0.84rem;
+      margin-bottom: 1rem; border: 1px solid var(--border); background: var(--bg-elevated);
+    }
+    .banner.error { border-color: rgba(224,108,117,0.5); color: #f2a2a8; background: rgba(224,108,117,0.08); }
+    .banner.ok { border-color: rgba(92,184,122,0.45); color: #9be0b1; background: rgba(92,184,122,0.08); }
+
+    /* Submit bar + 5-step progress */
+    .submit-row { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+    .submit-row input { flex: 1; min-width: 240px; }
+    .stepper {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem; margin-top: 1rem;
+    }
+    .step-node {
+      padding: 0.5rem 0.6rem; border-radius: var(--radius-sm);
+      border: 1px solid var(--border); background: var(--bg-input);
+      font-size: 0.74rem; color: var(--text-muted); text-align: center;
+    }
+    .step-node.active { border-color: var(--accent); color: var(--accent); background: rgba(232,168,74,0.08); }
+    .step-node.done { border-color: rgba(92,184,122,0.45); color: var(--success); }
+    .prog-bar {
+      height: 5px; border-radius: 999px; background: var(--bg-input);
+      overflow: hidden; margin-top: 0.7rem;
+    }
+    .prog-fill {
+      height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent));
+      width: 0%; transition: width 0.4s ease;
     }
 
-    .steps {
-      list-style: none;
-      display: grid;
-      gap: 0.9rem;
+    /* Usage KPI Grid */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem; margin-bottom: 1.15rem;
     }
-
-    .step-item {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 1.1rem 1.25rem;
+    .kpi-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1rem 1.15rem;
     }
+    .kpi-label { font-size: 0.75rem; color: var(--text-muted); }
+    .kpi-val { font-size: 1.35rem; font-weight: 600; margin: 0.2rem 0; font-family: "JetBrains Mono", monospace; }
+    .kpi-sub { font-size: 0.74rem; color: var(--text-muted); }
 
-    .step-item h3 {
-      font-size: 0.95rem;
-      font-weight: 600;
-      margin-bottom: 0.35rem;
+    /* Topics bar */
+    .chips { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      padding: 0.26rem 0.65rem; border-radius: 999px; font-size: 0.76rem;
+      background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-muted);
+      cursor: pointer; transition: all 0.15s;
     }
-
-    .step-item p {
-      font-size: 0.84rem;
-      color: var(--text-muted);
+    .chip:hover { border-color: var(--accent-dim); color: var(--text); }
+    .chip.active {
+      background: rgba(232,168,74,0.16); border-color: var(--accent); color: var(--accent);
     }
+    .chip .x-btn { background: none; border: none; color: inherit; cursor: pointer; font-size: 0.82rem; opacity: 0.7; }
+    .chip .x-btn:hover { opacity: 1; color: var(--danger); }
 
-    footer {
-      text-align: center;
-      margin-top: 3rem;
-      padding-top: 1.75rem;
-      border-top: 1px solid var(--border);
-      font-size: 0.8rem;
-      color: var(--text-muted);
+    /* Filter toolbar */
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: center;
+      justify-content: space-between; margin-bottom: 0.85rem;
     }
-
-    a {
-      color: var(--accent);
-      text-decoration: none;
+    .seg {
+      display: inline-flex; background: var(--bg-input); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 0.2rem;
     }
+    .seg button {
+      background: transparent; color: var(--text-muted); border: none;
+      padding: 0.36rem 0.75rem; border-radius: 6px; font-size: 0.79rem; cursor: pointer;
+    }
+    .seg button.active { background: var(--bg-elevated); color: var(--accent); font-weight: 500; }
 
-    a:hover {
-      text-decoration: underline;
+    /* Episode cards */
+    .ep-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 0.9rem;
+    }
+    .ep-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1.05rem 1.15rem;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 0.7rem;
+      transition: border-color 0.15s;
+    }
+    .ep-card:hover { border-color: var(--accent-dim); }
+    .ep-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; }
+    .show-pill {
+      font-size: 0.72rem; padding: 0.14rem 0.5rem; border-radius: 6px;
+      background: rgba(232,168,74,0.12); color: var(--accent); font-weight: 500;
+    }
+    .doc-badge {
+      font-size: 0.7rem; padding: 0.14rem 0.5rem; border-radius: 999px;
+      background: rgba(92,184,122,0.12); color: var(--success); border: 1px solid rgba(92,184,122,0.3);
+      white-space: nowrap;
+    }
+    .ep-title { font-size: 0.96rem; font-weight: 600; line-height: 1.45; cursor: pointer; }
+    .ep-title:hover { color: var(--accent); }
+    .ep-meta { font-size: 0.76rem; color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 0.6rem; }
+    .ep-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .tag {
+      font-size: 0.71rem; padding: 0.12rem 0.5rem; border-radius: 999px;
+      background: var(--bg-elevated); border: 1px solid var(--border); color: #bfc5ce;
+    }
+    .tag.cat { border-color: rgba(232,168,74,0.3); color: var(--accent); }
+    .ep-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+
+    /* Detail view */
+    .detail-split {
+      display: grid; grid-template-columns: minmax(260px, 34%) 1fr; gap: 1rem; align-items: start;
+    }
+    .transcript-box {
+      white-space: pre-wrap; word-break: break-word; font-size: 0.88rem;
+      line-height: 1.75; color: #d8dce2; max-height: 68vh; overflow-y: auto; padding-right: 0.4rem;
+    }
+    .transcript-editor {
+      width: 100%; min-height: 55vh; font-family: "JetBrains Mono", monospace;
+      font-size: 0.8rem; line-height: 1.6;
+    }
+    mark { background: rgba(232,168,74,0.35); color: #fff; border-radius: 3px; padding: 0 2px; }
+
+    /* About tab */
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+    .feature { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1rem 1.1rem; }
+    .feature h3 { font-size: 0.92rem; margin-bottom: 0.25rem; }
+    .feature p { font-size: 0.82rem; color: var(--text-muted); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.68); z-index: 100;
+      display: flex; align-items: center; justify-content: center; padding: 1rem;
+    }
+    .modal-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      max-width: 440px; width: 100%; padding: 1.4rem;
+    }
+    .modal-card h3 { margin-bottom: 0.6rem; font-size: 1rem; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 0.55rem; margin-top: 1.1rem; }
+
+    @media (max-width: 820px) {
+      .detail-split { grid-template-columns: 1fr; }
+      .stepper { grid-template-columns: 1fr 1fr; }
+      .topbar-inner { flex-wrap: wrap; }
     }
   </style>
 </head>
 <body>
-  <div class="noise" aria-hidden="true"></div>
-  <div class="gradient-orb" aria-hidden="true"></div>
-  <div class="gradient-orb gradient-orb-2" aria-hidden="true"></div>
+  <div class="orb" aria-hidden="true"></div>
+  <div class="orb2" aria-hidden="true"></div>
 
-  <div class="container">
-    <header>
-      <div class="logo">
-        <div class="logo-icon">🎙️</div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon">🎙️</div>
+        <span>AutoPodTranscript</span>
+        <span class="ver-pill">v3</span>
       </div>
-      <div><span class="badge">🔒 v2 私有自用架构 · 仅作项目介绍</span></div>
-      <h1>AutoPodTranscript</h1>
-      <p class="tagline">小宇宙 / Apple Podcasts / RSS 一键解析 · Gemini / Groq 双后端 · MCP · 浏览器插件 · Google Docs</p>
-    </header>
-
-    <section class="card">
-      <p>
-        AutoPodTranscript 是一套面向个人自部署的播客处理流水线。直接传入<strong>小宇宙单集、Apple Podcasts 或 RSS 链接</strong>，自动提取音频直链、Shownotes 与官方字幕，并衔接 <strong>Google AI Studio (Gemini)</strong> 与 <strong>Groq Whisper</strong> 生成摘要与逐字稿，打通桌面 Agent、浏览器插件与手机端 Gemini App。
-      </p>
-      <div class="notice">
-        🔒 <strong>安全说明</strong>：本页面仅用于项目功能与自部署架构介绍，<strong>不提供任何公开可调用的在线测试入口</strong>。所有 API 与 MCP 接口默认强制要求私有访问口令（<code>AUTOPOD_ACCESS_TOKEN</code>），未配置时服务自动拒绝访问（Fail-Closed）。
-      </div>
-      <div class="live-links">
-        <a class="pill-link" href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">📦 查看 GitHub 源码</a>
-      </div>
-    </section>
-
-    <h2 class="section-title">核心能力</h2>
-    <div class="features">
-      <article class="feature">
-        <div class="feature-icon">🔗</div>
-        <div>
-          <h3>三端链接统一解析</h3>
-          <p>支持小宇宙单集（SSR）、Apple Podcasts（iTunes Lookup API）、RSS 源及音频直链。</p>
-        </div>
-      </article>
-      <article class="feature">
-        <div class="feature-icon">⚡</div>
-        <div>
-          <h3>官方字幕优先短路</h3>
-          <p>若 RSS 内含 <code>&lt;podcast:transcript&gt;</code>，直接读取官方字幕，跳过重复转录。</p>
-        </div>
-      </article>
-      <article class="feature">
-        <div class="feature-icon">🤖</div>
-        <div>
-          <h3>双后端 AI 转录</h3>
-          <p>支持 Google AI Studio（长音频原生理解）与 Groq Whisper（≤24MB 极速逐字稿），按需启用或自动回退。</p>
-        </div>
-      </article>
-      <article class="feature">
-        <div class="feature-icon">🧩</div>
-        <div>
-          <h3>受鉴权保护的 MCP 端点</h3>
-          <p>暴露 <code>POST /mcp</code>（须携带 <code>X-API-Key</code> 或 Bearer Token），供 Antigravity、Claude、Cursor 等调用。</p>
-        </div>
-      </article>
-      <article class="feature">
-        <div class="feature-icon">🌐</div>
-        <div>
-          <h3>浏览器插件</h3>
-          <p>自带 Manifest V3 扩展（<code>extension/</code>），口令仅保存于本机 <code>chrome.storage.local</code>。</p>
-        </div>
-      </article>
-      <article class="feature">
-        <div class="feature-icon">📄</div>
-        <div>
-          <h3>Google Docs / Drive 备份</h3>
-          <p>支持同步为 Google Doc 或 <code>.md</code>，方便手机 Gemini App <code>@Google Drive</code> 讨论。</p>
-        </div>
-      </article>
+      <nav class="nav-tabs" aria-label="主导航">
+        <button class="nav-tab" id="tabConsoleBtn" type="button">控制台</button>
+        <button class="nav-tab active" id="tabAboutBtn" type="button">关于 About</button>
+      </nav>
+      <div class="auth-area" id="authArea"></div>
     </div>
+  </header>
 
-    <h2 class="section-title">私有 API 与 MCP 接口（均需鉴权）</h2>
-    <section class="card table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>端点</th>
-            <th>鉴权</th>
-            <th>用途</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><code>GET /health</code></td>
-            <td>公开（仅状态）</td>
-            <td>健康检查与配置布尔状态（不含密钥或内容）</td>
-          </tr>
-          <tr>
-            <td><code>POST /api/resolve</code></td>
-            <td><code>X-API-Key</code> / Bearer</td>
-            <td>解析小宇宙 / Apple Podcasts / RSS 链接与音频直链</td>
-          </tr>
-          <tr>
-            <td><code>POST /api/process</code></td>
-            <td><code>X-API-Key</code> / Bearer</td>
-            <td>解析 + 官方字幕短路 / AI 转录 + 缓存 + 可选 Google Doc 备份</td>
-          </tr>
-          <tr>
-            <td><code>GET /api/jobs/{job_id}</code></td>
-            <td><code>X-API-Key</code> / Bearer</td>
-            <td>查询异步任务状态与结果</td>
-          </tr>
-          <tr>
-            <td><code>GET /api/items</code></td>
-            <td><code>X-API-Key</code> / Bearer</td>
-            <td>列出最近已缓存的单集记录</td>
-          </tr>
-          <tr>
-            <td><code>POST /mcp</code></td>
-            <td><code>X-API-Key</code> / Bearer</td>
-            <td>JSON-RPC 2.0 MCP 工具：<code>resolve_podcast</code>、<code>get_podcast_transcript</code>、<code>list_recent_podcasts</code></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+  <main class="container">
+    <div id="globalBanner" class="banner hidden" role="alert"></div>
 
-    <h2 class="section-title">自部署与三个使用场景</h2>
-    <ul class="steps">
-      <li class="step-item">
-        <h3>1. MCP Agent（Antigravity / Claude / Cursor）</h3>
-        <p>在支持远程 HTTP MCP 的客户端里填入你自己的部署地址与访问口令：</p>
-        <pre>{
-  "mcpServers": {
-    "autopod": {
-      "url": "https://&lt;your-service&gt;/mcp",
-      "headers": {
-        "Authorization": "Bearer &lt;YOUR_AUTOPOD_ACCESS_TOKEN&gt;"
-      }
-    }
-  }
-}</pre>
-      </li>
-      <li class="step-item">
-        <h3>2. 浏览器插件（Manifest V3）</h3>
-        <p>打开 <code>chrome://extensions/</code> → 开启「开发者模式」→ 加载 <code>extension/</code> 目录 → 在弹窗填入你的私有服务地址与访问口令，即可在小宇宙或 Apple Podcasts 单集页一键解析。</p>
-      </li>
-      <li class="step-item">
-        <h3>3. 手机端 Gemini App（快捷指令 → Google Doc）</h3>
-        <p>小宇宙 / Apple Podcasts 点击「分享」→ 快捷指令发送 <code>POST /api/process</code>，请求头带 <code>X-API-Key: &lt;YOUR_AUTOPOD_ACCESS_TOKEN&gt;</code>（如需自动写入 Google Doc，再附加 <code>X-Google-Access-Token</code>）→ 完成后在 Gemini App 中 <code>@Google Drive</code> 选中该文稿即可开聊。</p>
-      </li>
-    </ul>
+    <!-- =================== ABOUT TAB (PUBLIC STATIC) =================== -->
+    <section id="aboutTab" class="narrow">
+      <div class="card" style="text-align:center;padding:2.2rem 1.6rem;">
+        <div style="font-size:2.4rem;margin-bottom:0.6rem;">🎙️</div>
+        <h1 style="font-size:1.75rem;margin-bottom:0.5rem;">AutoPodTranscript v3</h1>
+        <p class="muted" style="max-width:600px;margin:0 auto;">
+          面向个人自部署、默认严格私有鉴权的播客链接解析与逐字稿工作台。直接粘贴小宇宙、Apple Podcasts 或 RSS 分享文案，永久归档至 Firestore、支持开放式 AI 主题词归拢、只读分享链接、Google Docs 同步以及 MCP Agent 直连。
+        </p>
+        <div class="banner" style="margin-top:1.25rem;text-align:left;background:rgba(232,168,74,0.07);border-color:rgba(232,168,74,0.3);">
+          🔒 <strong>隐私说明</strong>：本介绍页仅作项目说明使用，<strong>不提供任何公开可调用的解析接口</strong>。「控制台」与所有 API / MCP 接口仅限白名单本人登录或持私有访问口令调用。
+        </div>
+        <div style="margin-top:1.1rem;display:flex;gap:0.6rem;justify-content:center;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">📦 查看 GitHub 源码</a>
+          <button class="btn" id="jumpConsoleBtn" type="button">进入我的控制台 →</button>
+        </div>
+      </div>
 
-    <h2 class="section-title">本地运行（v2 服务 / v1 批量脚本）</h2>
-    <section class="card">
-      <pre><span class="comment"># 运行 v2 私有云端服务（必须设置 AUTOPOD_ACCESS_TOKEN）</span>
-pip install -r requirements-cloud.txt
+      <div class="features">
+        <div class="feature"><h3>🔗 三端统一解析</h3><p>支持小宇宙（含整段分享文案与付费检测）、Apple Podcasts、RSS 与官方字幕短路。</p></div>
+        <div class="feature"><h3>💾 Firestore 分片永久存储</h3><p>元数据与 180KB 正文分片解耦，无惧 1 MiB 单文档上限，长播客不丢失。</p></div>
+        <div class="feature"><h3>🏷️ 多维分类 + 开放 AI 主题词</h3><p>按时间 / 节目 / 主播&amp;嘉宾 / 小宇宙风格分类，并支持自定义主题词一键批量归拢。</p></div>
+        <div class="feature"><h3>📄 Google Docs 同步 + 只读分享</h3><p>工作台支持编辑、生成可撤销只读分享页，并一键创建或原地更新 Google Doc。</p></div>
+        <div class="feature"><h3>🧩 受鉴权保护的 MCP</h3><p>内置 <code>POST /mcp</code>，支持 Antigravity / Claude / Cursor 直接丢链接讨论。</p></div>
+        <div class="feature"><h3>🌐 浏览器插件 v3</h3><p>智能识别播客页、分步进度条、桌面通知、云端历史与 <code>.md</code> 一键下载。</p></div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:0.95rem;margin-bottom:0.4rem;">自部署快速配置</h3>
+        <pre>pip install -r requirements-cloud.txt
 export AUTOPOD_ACCESS_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export GEMINI_API_KEY="your-gemini-key"
-python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080
-
-<span class="comment"># 或继续使用 v1 本地批量 RSS 下载脚本</span>
-pip install -r requirements.txt
-python autopod.py</pre>
+python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
+      </div>
     </section>
 
-    <footer>
-      <p>
-        源码与说明见 <a href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">hgshot/AutoPodTranscript</a>
-        · 已关闭 <code>/docs</code>、<code>/openapi.json</code> 与通配 CORS · 请勿提交任何密钥、私有域名或凭证文件
-      </p>
-    </footer>
+    <!-- =================== CONSOLE TAB (ALLOWLIST ONLY) =================== -->
+    <section id="consoleTab" class="hidden">
+      <!-- Sign-In Gate -->
+      <div id="loginGate" class="card narrow" style="text-align:center;padding:2.6rem 1.5rem;">
+        <div style="font-size:2rem;margin-bottom:0.6rem;">🔒</div>
+        <h2 style="font-size:1.3rem;margin-bottom:0.4rem;">私有播客控制台</h2>
+        <p class="muted" style="margin-bottom:1.35rem;">仅限白名单 Google 账号登录查看与操作。未授权账号将被后端拒绝。</p>
+        <div id="loginActions" style="display:flex;justify-content:center;gap:0.75rem;flex-wrap:wrap;">
+          <button class="gsi-btn" id="googleSignInBtn" type="button">
+            <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+            <span>使用 Google 登录控制台</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Authenticated Dashboard -->
+      <div id="dashboardRoot" class="hidden">
+        <!-- Submit URL & Live 5-Step Progress -->
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.7rem;flex-wrap:wrap;">
+            <strong style="font-size:0.95rem;">贴入播客链接或整段分享文案</strong>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <span id="driveAuthStatus" class="muted" style="font-size:0.76rem;">Google Drive 未授权</span>
+              <button class="btn btn-sm" id="authDriveBtn" type="button">授权 Drive 自动写 Doc</button>
+            </div>
+          </div>
+          <form class="submit-row" id="submitForm">
+            <input type="text" id="podInput" placeholder="粘贴小宇宙 / Apple Podcasts / RSS 链接，或直接粘贴 App 复制的整段分享文本..." />
+            <select id="providerSelect">
+              <option value="auto">自动 (Gemini/Groq)</option>
+              <option value="gemini">Gemini 原生音频</option>
+              <option value="groq">Groq Whisper</option>
+            </select>
+            <button class="btn btn-primary" id="submitBtn" type="submit">解析并入库</button>
+          </form>
+          <div id="progressPanel" class="hidden">
+            <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+            <div class="stepper" id="stepper">
+              <div class="step-node" data-step="resolving">1. 解析链接</div>
+              <div class="step-node" data-step="downloading">2. 下载音频</div>
+              <div class="step-node" data-step="transcribing">3. AI 转录</div>
+              <div class="step-node" data-step="classifying">4. AI 分类</div>
+              <div class="step-node" data-step="saving">5. 入库/同步</div>
+            </div>
+            <div class="muted" id="progressDetail" style="margin-top:0.5rem;"></div>
+          </div>
+        </div>
+
+        <!-- Google Cloud Usage KPI Row -->
+        <div class="kpi-grid" id="usageGrid">
+          <div class="kpi-card">
+            <div class="kpi-label">已转录单集</div>
+            <div class="kpi-val" id="kpiCount">-</div>
+            <div class="kpi-sub" id="kpiDuration">总时长 -</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Cloud Run 本月请求</div>
+            <div class="kpi-val" id="kpiRequests">-</div>
+            <div class="kpi-sub" id="kpiCpu">读取监控指标中...</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Firestore 文本体积</div>
+            <div class="kpi-val" id="kpiStorage">-</div>
+            <div class="kpi-sub" id="kpiSyncedDocs">免费额度 1 GiB</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">密钥与预算状态</div>
+            <div class="kpi-val" id="kpiSecrets">-</div>
+            <div class="kpi-sub"><a id="billingLink" href="https://console.cloud.google.com/billing/budgets" target="_blank" rel="noopener">查看预算 / 账单 ↗</a></div>
+          </div>
+        </div>
+
+        <!-- List View -->
+        <div id="listView">
+          <!-- Open Custom AI Topic Manager -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+              <strong style="font-size:0.88rem;">开放式 AI 主题词集纳（手动添加任意关注词，自动归拢历史与新单集）</strong>
+              <button class="btn btn-sm btn-primary" id="regroupBtn" type="button">✨ 智能归拢全部</button>
+            </div>
+            <div class="chips" id="customTopicChips"></div>
+            <form id="addTopicForm" style="display:flex;gap:0.5rem;margin-top:0.7rem;max-width:420px;">
+              <input type="text" id="newTopicInput" placeholder="输入主题词，如 Agent、出海、灵异故事..." style="flex:1;padding:0.42rem 0.7rem;font-size:0.82rem;" />
+              <button class="btn btn-sm" type="submit">+ 添加</button>
+            </form>
+          </div>
+
+          <!-- 4-Dimension Filter Toolbar -->
+          <div class="toolbar">
+            <div class="seg" id="dimTabs">
+              <button type="button" data-dim="time" class="active">按时间</button>
+              <button type="button" data-dim="podcast">按节目</button>
+              <button type="button" data-dim="host">按主播/嘉宾</button>
+              <button type="button" data-dim="category">按分类</button>
+              <button type="button" data-dim="topic">按自定义主题</button>
+            </div>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <input type="text" id="searchInput" placeholder="搜索标题、节目、主播或摘要..." style="width:240px;padding:0.44rem 0.75rem;" />
+              <button class="btn btn-sm" id="refreshBtn" type="button">刷新</button>
+            </div>
+          </div>
+          <div class="chips" id="facetChips" style="margin-bottom:0.9rem;"></div>
+          <div class="ep-grid" id="episodeGrid"></div>
+          <div id="emptyState" class="card muted hidden" style="text-align:center;padding:2.4rem;">还没有匹配的播客单集。在上方粘贴一条小宇宙 / Apple / RSS 链接试试吧。</div>
+        </div>
+
+        <!-- Detail Workbench View -->
+        <div id="detailView" class="hidden">
+          <div style="margin-bottom:0.8rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;">
+            <button class="btn btn-sm" id="backToListBtn" type="button">← 返回列表</button>
+            <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+              <a class="btn btn-sm hidden" id="detailOpenDocLink" target="_blank" rel="noopener">打开 Google Doc ↗</a>
+              <button class="btn btn-sm btn-primary" id="detailSyncDocBtn" type="button">同步到 Google Doc</button>
+              <button class="btn btn-sm" id="detailPullDocBtn" type="button">从 Doc 拉回</button>
+              <button class="btn btn-sm" id="detailShareBtn" type="button">生成分享链接</button>
+              <button class="btn btn-sm btn-danger hidden" id="detailRevokeShareBtn" type="button">撤销分享</button>
+              <button class="btn btn-sm" id="detailDownloadBtn" type="button">下载 .md</button>
+              <button class="btn btn-sm" id="detailCopyBtn" type="button">复制全文</button>
+              <button class="btn btn-sm btn-danger" id="detailDeleteBtn" type="button">删除</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;flex-direction:column;gap:0.55rem;">
+              <input type="text" id="detailTitleInput" style="font-size:1.15rem;font-weight:600;padding:0.45rem 0.7rem;" />
+              <div class="ep-meta" id="detailMeta"></div>
+              <div style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;margin-top:0.2rem;">
+                <label class="muted" style="font-size:0.78rem;">分类：
+                  <select id="detailCategorySelect" style="padding:0.28rem 0.5rem;font-size:0.78rem;"></select>
+                </label>
+                <label class="muted" style="font-size:0.78rem;">主播：
+                  <input type="text" id="detailHostsInput" placeholder="逗号分隔" style="width:170px;padding:0.28rem 0.55rem;font-size:0.78rem;" />
+                </label>
+                <label class="muted" style="font-size:0.78rem;">嘉宾：
+                  <input type="text" id="detailGuestsInput" placeholder="逗号分隔" style="width:170px;padding:0.28rem 0.55rem;font-size:0.78rem;" />
+                </label>
+                <label class="muted" style="font-size:0.78rem;">手动主题词：
+                  <input type="text" id="detailManualTopicsInput" placeholder="逗号分隔" style="width:180px;padding:0.28rem 0.55rem;font-size:0.78rem;" />
+                </label>
+                <button class="btn btn-sm btn-primary" id="saveMetaBtn" type="button">保存修改</button>
+              </div>
+              <div id="shareUrlBox" class="hidden" style="margin-top:0.3rem;font-size:0.8rem;">
+                只读分享链接：<a id="shareUrlLink" target="_blank" rel="noopener"></a>
+                <button class="btn btn-sm" id="copyShareBtn" type="button" style="margin-left:0.4rem;">复制</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="detail-split">
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.55rem;">
+                <strong style="font-size:0.9rem;">核心摘要与关键观点</strong>
+                <span class="muted" style="font-size:0.72rem;">可编辑</span>
+              </div>
+              <textarea id="detailSummaryInput" style="width:100%;min-height:220px;line-height:1.65;font-size:0.84rem;"></textarea>
+              <details style="margin-top:0.9rem;">
+                <summary class="muted" style="cursor:pointer;font-size:0.82rem;">展开 Shownotes</summary>
+                <div id="detailShownotes" class="muted" style="white-space:pre-wrap;margin-top:0.5rem;font-size:0.8rem;max-height:260px;overflow-y:auto;"></div>
+              </details>
+            </div>
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.7rem;">
+                <strong style="font-size:0.9rem;">完整逐字稿</strong>
+                <div style="display:flex;gap:0.45rem;align-items:center;">
+                  <input type="text" id="transcriptSearchInput" placeholder="搜索逐字稿关键词..." style="width:190px;padding:0.32rem 0.6rem;font-size:0.78rem;" />
+                  <button class="btn btn-sm" id="toggleEditBtn" type="button">编辑正文</button>
+                  <button class="btn btn-sm btn-primary hidden" id="saveTranscriptBtn" type="button">保存正文</button>
+                </div>
+              </div>
+              <div id="transcriptReadView" class="transcript-box"></div>
+              <textarea id="transcriptEditView" class="transcript-editor hidden"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Delete Confirm Modal -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modalTitle">确认操作</h3>
+      <p id="modalDesc" class="muted"></p>
+      <div class="modal-actions">
+        <button class="btn" id="modalCancelBtn" type="button">取消</button>
+        <button class="btn btn-danger" id="modalConfirmBtn" type="button">确认删除</button>
+      </div>
+    </div>
   </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithPopup,
+      signOut,
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+    const DRIVE_SCOPES = [
+      "https://www.googleapis.com/auth/drive.file",
+      "https://www.googleapis.com/auth/documents",
+    ];
+
+    const state = {
+      auth: null,
+      user: null,
+      idToken: "",
+      gdriveToken: "",
+      gdriveExpiry: 0,
+      categories: [],
+      customTopics: [],
+      items: [],
+      facets: {},
+      activeDim: "time",
+      activeFilter: "",
+      searchQuery: "",
+      currentEp: null,
+      editingTranscript: false,
+      pollTimer: null,
+      projectId: "",
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showBanner(msg, type = "ok") {
+      const el = $("globalBanner");
+      if (!msg) { el.classList.add("hidden"); return; }
+      el.textContent = msg;
+      el.className = `banner ${type}`;
+      el.classList.remove("hidden");
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function fmtDuration(sec) {
+      const n = Number(sec || 0);
+      if (!n) return "未知";
+      const h = Math.floor(n / 3600);
+      const m = Math.floor((n % 3600) / 60);
+      const s = n % 60;
+      return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function fmtBytes(b) {
+      const n = Number(b || 0);
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+      return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    function switchMainTab(tab) {
+      const isConsole = tab === "console";
+      $("aboutTab").classList.toggle("hidden", isConsole);
+      $("consoleTab").classList.toggle("hidden", !isConsole);
+      $("tabAboutBtn").classList.toggle("active", !isConsole);
+      $("tabConsoleBtn").classList.toggle("active", isConsole);
+      if (isConsole && state.user) {
+        loadAll();
+      }
+    }
+
+    $("tabAboutBtn").onclick = () => switchMainTab("about");
+    $("tabConsoleBtn").onclick = () => switchMainTab("console");
+    $("jumpConsoleBtn").onclick = () => switchMainTab("console");
+
+    async function apiFetch(path, opts = {}) {
+      if (state.user) {
+        state.idToken = await state.user.getIdToken();
+      }
+      const headers = { ...(opts.headers || {}) };
+      if (state.idToken) headers["Authorization"] = `Bearer ${state.idToken}`;
+      if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+      if (opts.includeDrive && state.gdriveToken && Date.now() < state.gdriveExpiry) {
+        headers["X-Google-Access-Token"] = state.gdriveToken;
+      }
+      const resp = await fetch(path, { ...opts, headers });
+      if (resp.status === 401 || resp.status === 403) {
+        const txt = await resp.text();
+        throw new Error(`权限不足 (${resp.status})：${txt}`);
+      }
+      if (!resp.ok) {
+        const txt = await resp.text();
+        let detail = txt;
+        try { detail = JSON.parse(txt).detail || txt; } catch {}
+        throw new Error(detail || `HTTP ${resp.status}`);
+      }
+      if (opts.raw) return resp;
+      return resp.json();
+    }
+
+    function updateDriveAuthUI() {
+      const ok = Boolean(state.gdriveToken && Date.now() < state.gdriveExpiry);
+      $("driveAuthStatus").textContent = ok ? "● Google Drive 已授权" : "Google Drive 未授权";
+      $("driveAuthStatus").style.color = ok ? "var(--success)" : "var(--text-muted)";
+      $("authDriveBtn").textContent = ok ? "重新授权 Drive" : "授权 Drive 自动写 Doc";
+    }
+
+    function renderAuthArea() {
+      const area = $("authArea");
+      if (!state.user) {
+        area.innerHTML = `<button class="btn btn-sm btn-primary" id="topSignInBtn" type="button">登录控制台</button>`;
+        $("topSignInBtn").onclick = () => { switchMainTab("console"); doGoogleSignIn(false); };
+        return;
+      }
+      const photo = state.user.photoURL ? `<img src="${escapeHtml(state.user.photoURL)}" alt="" />` : "";
+      area.innerHTML = `
+        <div class="user-pill">${photo}<span>${escapeHtml(state.user.email || "")}</span></div>
+        <button class="btn btn-sm" id="logoutBtn" type="button">退出</button>
+      `;
+      $("logoutBtn").onclick = async () => {
+        state.gdriveToken = "";
+        state.gdriveExpiry = 0;
+        updateDriveAuthUI();
+        await signOut(state.auth);
+        showBanner("");
+      };
+    }
+
+    async function doGoogleSignIn(withDriveScopes = true) {
+      if (!state.auth) {
+        showBanner("Firebase 登录尚未配置。", "error");
+        return;
+      }
+      const provider = new GoogleAuthProvider();
+      if (withDriveScopes) {
+        for (const s of DRIVE_SCOPES) provider.addScope(s);
+      }
+      provider.setCustomParameters({ prompt: withDriveScopes ? "consent" : "select_account" });
+      try {
+        const result = await signInWithPopup(state.auth, provider);
+        const cred = GoogleAuthProvider.credentialFromResult(result);
+        if (cred && cred.accessToken) {
+          state.gdriveToken = cred.accessToken;
+          state.gdriveExpiry = Date.now() + 55 * 60 * 1000;
+        }
+        updateDriveAuthUI();
+        showBanner("");
+      } catch (err) {
+        showBanner(`登录/授权失败：${err.message}`, "error");
+      }
+    }
+
+    $("googleSignInBtn").onclick = () => doGoogleSignIn(true);
+    $("authDriveBtn").onclick = () => doGoogleSignIn(true);
+
+    async function loadUsage() {
+      try {
+        const u = await apiFetch("/api/usage");
+        state.projectId = u.project_id || "";
+        const st = u.store || {};
+        $("kpiCount").textContent = `${st.episode_count || 0} 集`;
+        $("kpiDuration").textContent = `总时长 ${((st.total_duration_seconds || 0) / 3600).toFixed(1)}h · ${(st.total_chars || 0).toLocaleString()} 字`;
+        $("kpiStorage").textContent = `${fmtBytes(st.estimated_bytes)} / 1 GiB`;
+        $("kpiSyncedDocs").textContent = `已同步 Google Doc：${st.synced_doc_count || 0} 集 · ${st.mode === "firestore" ? "Firestore 永久库" : "本地测试库"}`;
+        $("kpiSecrets").textContent = `${(u.secrets || {}).active_count || 0} / ${(u.secrets || {}).free_tier_versions || 6}`;
+        if (state.projectId) {
+          $("billingLink").href = `https://console.cloud.google.com/billing/budgets?project=${encodeURIComponent(state.projectId)}`;
+        }
+        const cr = u.cloud_run || {};
+        if (cr.available) {
+          $("kpiRequests").textContent = `${Number(cr.request_count || 0).toLocaleString()} / 200万`;
+          $("kpiCpu").textContent = `计费 CPU ${cr.billable_vcpu_seconds}s / 180,000s (${cr.period})`;
+        } else {
+          $("kpiRequests").textContent = "待采集";
+          $("kpiCpu").textContent = cr.reason || "暂无 Cloud Monitoring 数据";
+        }
+      } catch (err) {
+        $("kpiCpu").textContent = `用量加载失败: ${err.message}`;
+      }
+    }
+
+    function renderCustomTopics() {
+      const box = $("customTopicChips");
+      if (!state.customTopics.length) {
+        box.innerHTML = `<span class="muted" style="font-size:0.78rem;">暂未添加自定义主题词，可在下方添加并点击「智能归拢全部」。</span>`;
+        return;
+      }
+      box.innerHTML = state.customTopics.map((t) => `
+        <span class="chip ${state.activeDim === "topic" && state.activeFilter === t ? "active" : ""}" data-topic="${escapeHtml(t)}">
+          <span>${escapeHtml(t)}</span>
+          <button class="x-btn" data-del="${escapeHtml(t)}" title="删除主题词">×</button>
+        </span>
+      `).join("");
+      box.querySelectorAll("[data-topic]").forEach((el) => {
+        el.onclick = (e) => {
+          if (e.target.dataset.del) return;
+          state.activeDim = "topic";
+          state.activeFilter = el.dataset.topic;
+          syncDimButtons();
+          loadItems();
+        };
+      });
+      box.querySelectorAll("[data-del]").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const next = state.customTopics.filter((x) => x !== btn.dataset.del);
+          await apiFetch("/api/topics", { method: "POST", body: JSON.stringify({ custom_topics: next }) });
+          if (state.activeDim === "topic" && state.activeFilter === btn.dataset.del) state.activeFilter = "";
+          await loadItems();
+        };
+      });
+    }
+
+    function syncDimButtons() {
+      document.querySelectorAll("#dimTabs button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.dim === state.activeDim);
+      });
+    }
+
+    function renderFacetChips() {
+      const map = {
+        time: state.facets.months || [],
+        podcast: state.facets.podcasts || [],
+        host: state.facets.hosts || [],
+        category: state.facets.categories || [],
+        topic: state.facets.topics || [],
+      };
+      const list = map[state.activeDim] || [];
+      const box = $("facetChips");
+      const allChip = `<span class="chip ${state.activeFilter === "" ? "active" : ""}" data-val="">全部 (${state.items.length})</span>`;
+      box.innerHTML = allChip + list.map(([name, cnt]) =>
+        `<span class="chip ${state.activeFilter === name ? "active" : ""}" data-val="${escapeHtml(name)}">${escapeHtml(name)} (${cnt})</span>`
+      ).join("");
+      box.querySelectorAll(".chip").forEach((c) => {
+        c.onclick = () => {
+          state.activeFilter = c.dataset.val;
+          loadItems();
+        };
+      });
+    }
+
+    function renderEpisodes() {
+      const grid = $("episodeGrid");
+      const empty = $("emptyState");
+      if (!state.items.length) {
+        grid.innerHTML = "";
+        empty.classList.remove("hidden");
+        return;
+      }
+      empty.classList.add("hidden");
+      grid.innerHTML = state.items.map((ep) => {
+        const tags = [];
+        if (ep.category) tags.push(`<span class="tag cat">${escapeHtml(ep.category)}</span>`);
+        for (const t of (ep.all_topics || []).slice(0, 4)) tags.push(`<span class="tag">${escapeHtml(t)}</span>`);
+        const hostsText = [...(ep.hosts || []), ...(ep.guests || [])].slice(0, 3).join("、");
+        return `
+          <article class="ep-card">
+            <div>
+              <div class="ep-top">
+                <span class="show-pill">${escapeHtml(ep.podcast_title || "未知节目")}</span>
+                ${ep.drive_url ? `<span class="doc-badge">✓ 已存 Google Doc</span>` : `<span class="muted" style="font-size:0.7rem;">未同步 Doc</span>`}
+              </div>
+              <div class="ep-title" data-open="${escapeHtml(ep.cache_key)}" style="margin-top:0.5rem;">${escapeHtml(ep.title || "Untitled")}</div>
+              <div class="ep-meta" style="margin-top:0.4rem;">
+                <span>⏱ ${fmtDuration(ep.duration_seconds)}</span>
+                <span>📅 ${escapeHtml(ep.month || "")}</span>
+                ${hostsText ? `<span>🎙 ${escapeHtml(hostsText)}</span>` : ""}
+              </div>
+              <div class="ep-tags" style="margin-top:0.55rem;">${tags.join("")}</div>
+            </div>
+            <div class="ep-actions">
+              <button class="btn btn-sm btn-primary" data-open="${escapeHtml(ep.cache_key)}" type="button">查看详情</button>
+              ${ep.drive_url ? `<a class="btn btn-sm" href="${escapeHtml(ep.drive_url)}" target="_blank" rel="noopener">Google Doc ↗</a>` : ""}
+              <button class="btn btn-sm" data-dl="${escapeHtml(ep.cache_key)}" type="button">下载 .md</button>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      grid.querySelectorAll("[data-open]").forEach((el) => {
+        el.onclick = () => openDetail(el.dataset.open);
+      });
+      grid.querySelectorAll("[data-dl]").forEach((el) => {
+        el.onclick = () => downloadMd(el.dataset.dl);
+      });
+    }
+
+    async function loadItems() {
+      const qs = new URLSearchParams({ limit: "200" });
+      if (state.searchQuery) qs.set("q", state.searchQuery);
+      if (state.activeFilter) {
+        const keyMap = { time: "month", podcast: "podcast", host: "host", category: "category", topic: "topic" };
+        qs.set(keyMap[state.activeDim] || "q", state.activeFilter);
+      }
+      const data = await apiFetch(`/api/items?${qs.toString()}`);
+      state.items = data.items || [];
+      state.facets = data.facets || {};
+      state.customTopics = data.custom_topics || [];
+      renderCustomTopics();
+      renderFacetChips();
+      renderEpisodes();
+    }
+
+    async function loadAll() {
+      try {
+        await apiFetch("/api/me");
+        $("loginGate").classList.add("hidden");
+        $("dashboardRoot").classList.remove("hidden");
+        updateDriveAuthUI();
+        await Promise.all([loadItems(), loadUsage()]);
+      } catch (err) {
+        $("loginGate").classList.remove("hidden");
+        $("dashboardRoot").classList.add("hidden");
+        showBanner(err.message, "error");
+      }
+    }
+
+    async function downloadMd(cacheKey) {
+      const resp = await apiFetch(`/api/items/${encodeURIComponent(cacheKey)}/md`, { raw: true });
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const item = state.items.find((x) => x.cache_key === cacheKey) || state.currentEp;
+      a.download = `${(item?.title || cacheKey).replace(/[\\/*?:"<>|]/g, "_").slice(0, 60)}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // --- Detail Workbench ---
+    function renderTranscriptRead() {
+      const kw = ($("transcriptSearchInput").value || "").trim();
+      const raw = state.currentEp?.transcript || "";
+      if (!kw) {
+        $("transcriptReadView").textContent = raw;
+        return;
+      }
+      const escaped = escapeHtml(raw);
+      const re = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+      $("transcriptReadView").innerHTML = escaped.replace(re, (m) => `<mark>${m}</mark>`);
+    }
+
+    async function openDetail(cacheKey) {
+      showBanner("");
+      const ep = await apiFetch(`/api/items/${encodeURIComponent(cacheKey)}`);
+      state.currentEp = ep;
+      state.editingTranscript = false;
+      $("listView").classList.add("hidden");
+      $("detailView").classList.remove("hidden");
+
+      $("detailTitleInput").value = ep.title || "";
+      $("detailMeta").innerHTML = `
+        <span>播客：${escapeHtml(ep.podcast_title || "未知")}</span>
+        <span>时长：${fmtDuration(ep.duration_seconds)}</span>
+        <span>字数：${Number(ep.char_count || (ep.transcript || "").length).toLocaleString()}</span>
+        <span>引擎：${escapeHtml(ep.provider || "")} ${escapeHtml(ep.model || "")}</span>
+        ${ep.source_url ? `<a href="${escapeHtml(ep.source_url)}" target="_blank" rel="noopener">原链接 ↗</a>` : ""}
+      `;
+      const catSel = $("detailCategorySelect");
+      catSel.innerHTML = state.categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      catSel.value = ep.category || "其他";
+      $("detailHostsInput").value = (ep.hosts || []).join(", ");
+      $("detailGuestsInput").value = (ep.guests || []).join(", ");
+      $("detailManualTopicsInput").value = (ep.manual_topics || []).join(", ");
+      $("detailSummaryInput").value = ep.summary || "";
+      $("detailShownotes").textContent = ep.shownotes || "（无 Shownotes）";
+      $("transcriptEditView").value = ep.transcript || "";
+      $("transcriptReadView").classList.remove("hidden");
+      $("transcriptEditView").classList.add("hidden");
+      $("saveTranscriptBtn").classList.add("hidden");
+      $("toggleEditBtn").textContent = "编辑正文";
+      renderTranscriptRead();
+
+      if (ep.drive_url) {
+        $("detailOpenDocLink").href = ep.drive_url;
+        $("detailOpenDocLink").classList.remove("hidden");
+        $("detailSyncDocBtn").textContent = "更新 Google Doc";
+      } else {
+        $("detailOpenDocLink").classList.add("hidden");
+        $("detailSyncDocBtn").textContent = "同步到 Google Doc";
+      }
+      if (ep.share_token) {
+        const shareUrl = `${location.origin}/s/${ep.share_token}`;
+        $("shareUrlLink").href = shareUrl;
+        $("shareUrlLink").textContent = shareUrl;
+        $("shareUrlBox").classList.remove("hidden");
+        $("detailRevokeShareBtn").classList.remove("hidden");
+      } else {
+        $("shareUrlBox").classList.add("hidden");
+        $("detailRevokeShareBtn").classList.add("hidden");
+      }
+    }
+
+    $("backToListBtn").onclick = () => {
+      $("detailView").classList.add("hidden");
+      $("listView").classList.remove("hidden");
+      loadItems();
+    };
+    $("transcriptSearchInput").oninput = renderTranscriptRead;
+    $("toggleEditBtn").onclick = () => {
+      state.editingTranscript = !state.editingTranscript;
+      $("transcriptReadView").classList.toggle("hidden", state.editingTranscript);
+      $("transcriptEditView").classList.toggle("hidden", !state.editingTranscript);
+      $("saveTranscriptBtn").classList.toggle("hidden", !state.editingTranscript);
+      $("toggleEditBtn").textContent = state.editingTranscript ? "取消编辑" : "编辑正文";
+    };
+
+    const splitCSV = (v) => v.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+
+    $("saveMetaBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title: $("detailTitleInput").value.trim(),
+          summary: $("detailSummaryInput").value,
+          category: $("detailCategorySelect").value,
+          hosts: splitCSV($("detailHostsInput").value),
+          guests: splitCSV($("detailGuestsInput").value),
+          manual_topics: splitCSV($("detailManualTopicsInput").value),
+        }),
+      });
+      state.currentEp = updated;
+      showBanner("✅ 元数据与摘要已保存至 Firestore。");
+    };
+
+    $("saveTranscriptBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
+        method: "PUT",
+        body: JSON.stringify({ transcript: $("transcriptEditView").value }),
+      });
+      state.currentEp = updated;
+      state.editingTranscript = false;
+      $("transcriptReadView").classList.remove("hidden");
+      $("transcriptEditView").classList.add("hidden");
+      $("saveTranscriptBtn").classList.add("hidden");
+      $("toggleEditBtn").textContent = "编辑正文";
+      renderTranscriptRead();
+      showBanner("✅ 正文已分片保存至 Firestore（如有关联 Google Doc，可点击「更新 Google Doc」同步）。");
+    };
+
+    $("detailSyncDocBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) {
+        await doGoogleSignIn(true);
+        if (!state.gdriveToken) return;
+      }
+      $("detailSyncDocBtn").disabled = true;
+      try {
+        const res = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/sync-doc`, {
+          method: "POST",
+          includeDrive: true,
+        });
+        state.currentEp.drive_url = res.url;
+        state.currentEp.doc_id = res.doc_id;
+        $("detailOpenDocLink").href = res.url;
+        $("detailOpenDocLink").classList.remove("hidden");
+        $("detailSyncDocBtn").textContent = "更新 Google Doc";
+        showBanner(res.updated ? "✅ 已原地更新同一份 Google Doc（链接不变）。" : "✅ 已创建 Google Doc 并归档至 AutoPodTranscript 文件夹！");
+        loadUsage();
+      } catch (err) {
+        showBanner(`同步 Google Doc 失败：${err.message}`, "error");
+      } finally {
+        $("detailSyncDocBtn").disabled = false;
+      }
+    };
+
+    $("detailPullDocBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) {
+        await doGoogleSignIn(true);
+        if (!state.gdriveToken) return;
+      }
+      try {
+        const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/pull-doc`, {
+          method: "POST",
+          includeDrive: true,
+        });
+        state.currentEp = updated;
+        $("transcriptEditView").value = updated.transcript || "";
+        renderTranscriptRead();
+        showBanner("✅ 已从 Google Doc 拉回最新正文并更新 Firestore。");
+      } catch (err) {
+        showBanner(`拉回失败：${err.message}`, "error");
+      }
+    };
+
+    $("detailShareBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      const res = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/share`, { method: "POST" });
+      state.currentEp.share_token = res.share_token;
+      $("shareUrlLink").href = res.share_url;
+      $("shareUrlLink").textContent = res.share_url;
+      $("shareUrlBox").classList.remove("hidden");
+      $("detailRevokeShareBtn").classList.remove("hidden");
+      showBanner("✅ 只读分享链接已生成，可随时撤销。");
+    };
+    $("copyShareBtn").onclick = async () => {
+      await navigator.clipboard.writeText($("shareUrlLink").href);
+      showBanner("✅ 已复制只读分享链接。");
+    };
+    $("detailRevokeShareBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/share`, { method: "DELETE" });
+      state.currentEp.share_token = "";
+      $("shareUrlBox").classList.add("hidden");
+      $("detailRevokeShareBtn").classList.add("hidden");
+      showBanner("✅ 已撤销该单集的分享链接。");
+    };
+    $("detailDownloadBtn").onclick = () => state.currentEp && downloadMd(state.currentEp.cache_key);
+    $("detailCopyBtn").onclick = async () => {
+      if (!state.currentEp) return;
+      await navigator.clipboard.writeText(state.currentEp.markdown || state.currentEp.transcript || "");
+      showBanner("✅ 已复制完整 Markdown。");
+    };
+
+    $("detailDeleteBtn").onclick = () => {
+      if (!state.currentEp) return;
+      $("modalTitle").textContent = "删除单集";
+      $("modalDesc").textContent = `确认从 Firestore 永久删除《${state.currentEp.title}》吗？（不会删除你 Google Drive 里已备份的 Doc。）`;
+      $("confirmModal").classList.remove("hidden");
+      $("modalConfirmBtn").onclick = async () => {
+        $("confirmModal").classList.add("hidden");
+        await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, { method: "DELETE" });
+        state.currentEp = null;
+        $("detailView").classList.add("hidden");
+        $("listView").classList.remove("hidden");
+        await Promise.all([loadItems(), loadUsage()]);
+        showBanner("已删除该单集。");
+      };
+    };
+    $("modalCancelBtn").onclick = () => $("confirmModal").classList.add("hidden");
+
+    // --- Submit URL & Live Stepper ---
+    function setStepper(stage, pct, detail) {
+      $("progressPanel").classList.remove("hidden");
+      $("progFill").style.width = `${Math.max(4, Math.min(100, pct || 0))}%`;
+      $("progressDetail").textContent = detail || "";
+      const order = ["resolving", "downloading", "transcribing", "classifying", "saving"];
+      const idxMap = { queued: -1, resolving: 0, downloading: 1, downloaded: 1, transcribing: 2, transcribed: 2, classifying: 3, saving: 4, syncing_doc: 4, completed: 5 };
+      const curIdx = idxMap[stage] ?? -1;
+      document.querySelectorAll("#stepper .step-node").forEach((node) => {
+        const i = order.indexOf(node.dataset.step);
+        node.classList.toggle("done", curIdx > i || stage === "completed");
+        node.classList.toggle("active", curIdx === i && stage !== "completed" && stage !== "failed");
+      });
+    }
+
+    $("submitForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const rawUrl = $("podInput").value.trim();
+      if (!rawUrl) return;
+      const provider = $("providerSelect").value;
+      const jobId = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const hasDrive = Boolean(state.gdriveToken && Date.now() < state.gdriveExpiry);
+
+      $("submitBtn").disabled = true;
+      showBanner("");
+      setStepper("resolving", 10, "已提交，正在解析链接...");
+
+      state.pollTimer = setInterval(async () => {
+        try {
+          const job = await apiFetch(`/api/jobs/${jobId}`);
+          setStepper(job.stage, job.progress, job.detail);
+        } catch {}
+      }, 2200);
+
+      try {
+        const res = await apiFetch("/api/process", {
+          method: "POST",
+          includeDrive: hasDrive,
+          body: JSON.stringify({
+            url: rawUrl,
+            provider,
+            job_id: jobId,
+            async_mode: false,
+            save_to_drive: hasDrive,
+            as_google_doc: true,
+          }),
+        });
+        clearInterval(state.pollTimer);
+        setStepper("completed", 100, res.cached ? "命中云端缓存，已就绪！" : "转录、分类并入库完成！");
+        $("podInput").value = "";
+        await Promise.all([loadItems(), loadUsage()]);
+        showBanner(res.drive_url ? "✅ 已完成并自动同步 Google Doc！" : "✅ 已永久存入云端工作台！可在详情页一键同步 Google Doc。");
+        openDetail(res.cache_key);
+      } catch (err) {
+        clearInterval(state.pollTimer);
+        setStepper("failed", 100, `失败：${err.message}`);
+        showBanner(`处理失败：${err.message}`, "error");
+      } finally {
+        $("submitBtn").disabled = false;
+      }
+    };
+
+    // --- Open AI Topics & Filters ---
+    $("addTopicForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const val = $("newTopicInput").value.trim();
+      if (!val) return;
+      const next = [...new Set([...state.customTopics, val])];
+      await apiFetch("/api/topics", { method: "POST", body: JSON.stringify({ custom_topics: next }) });
+      $("newTopicInput").value = "";
+      await loadItems();
+      showBanner(`已添加主题词「${val}」，点击「智能归拢全部」即可自动扫描历史单集！`);
+    };
+
+    $("regroupBtn").onclick = async () => {
+      if (!state.customTopics.length) {
+        showBanner("请先添加至少一个自定义主题词。", "error");
+        return;
+      }
+      $("regroupBtn").disabled = true;
+      try {
+        const res = await apiFetch("/api/topics/regroup", { method: "POST", body: JSON.stringify({ custom_topics: state.customTopics }) });
+        await loadItems();
+        showBanner(`✨ 已用 AI 批量归拢 ${res.updated} 期单集到你的自定义主题词下！`);
+      } catch (err) {
+        showBanner(`归拢失败：${err.message}`, "error");
+      } finally {
+        $("regroupBtn").disabled = false;
+      }
+    };
+
+    document.querySelectorAll("#dimTabs button").forEach((btn) => {
+      btn.onclick = () => {
+        state.activeDim = btn.dataset.dim;
+        state.activeFilter = "";
+        syncDimButtons();
+        loadItems();
+      };
+    });
+    $("searchInput").oninput = () => {
+      state.searchQuery = $("searchInput").value.trim();
+      loadItems();
+    };
+    $("refreshBtn").onclick = () => Promise.all([loadItems(), loadUsage()]);
+
+    // --- Bootstrap ---
+    async function boot() {
+      renderAuthArea();
+      const cfg = await fetch("/api/public-config").then((r) => r.json()).catch(() => ({}));
+      state.categories = cfg.categories || [];
+      const fb = cfg.firebase || {};
+      if (!fb.apiKey) return;
+      const app = initializeApp(fb);
+      state.auth = getAuth(app);
+      onAuthStateChanged(state.auth, async (user) => {
+        state.user = user;
+        renderAuthArea();
+        if (user) {
+          switchMainTab("console");
+        } else {
+          $("loginGate").classList.remove("hidden");
+          $("dashboardRoot").classList.add("hidden");
+        }
+      });
+    }
+    boot();
+  </script>
 </body>
 </html>

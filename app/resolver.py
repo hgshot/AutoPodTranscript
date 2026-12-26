@@ -1,9 +1,11 @@
 """Unified podcast link resolver.
 
 Supports:
-- Xiaoyuzhou (小宇宙) episode URLs (extracts audio URL & shownotes from SSR __NEXT_DATA__)
-- Apple Podcasts URLs (uses official iTunes Lookup API, returns RSS feed & audio URL)
-- Direct RSS feed URLs (parses latest/matched episode and checks <podcast:transcript>)
+- Extracting URL from mobile app share text (e.g. Xiaoyuzhou share copy)
+- Canonical URL normalization (strips tracking params, preserves Apple ?i=...)
+- Xiaoyuzhou (小宇宙) episode URLs (SSR __NEXT_DATA__, cover, paywall detection)
+- Apple Podcasts URLs (official iTunes Lookup API + RSS transcript check)
+- Direct RSS feed URLs (parses latest/matched episode and <podcast:transcript>)
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import requests
 
@@ -30,12 +32,35 @@ HEADERS = {
 PODCAST_NS = "https://podcastindex.org/namespace/1.0"
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 
+URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'，。！？；、）】》]+")
 XIAOYUZHOU_EPISODE_RE = re.compile(r"xiaoyuzhoufm\.com/episode/([a-zA-Z0-9]+)")
 XIAOYUZHOU_PODCAST_RE = re.compile(r"xiaoyuzhoufm\.com/podcast/([a-zA-Z0-9]+)")
 APPLE_PODCAST_ID_RE = re.compile(r"podcasts\.apple\.com/.*/id(\d+)")
 NEXT_DATA_RE = re.compile(
     r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
 )
+
+# Xiaoyuzhou-style podcast categories for AI classification & filtering
+XIAOYUZHOU_CATEGORIES = [
+    "商业",
+    "科技",
+    "文化",
+    "生活",
+    "社会",
+    "情感",
+    "历史",
+    "人文",
+    "影视",
+    "音乐",
+    "健康",
+    "职场",
+    "教育",
+    "心理",
+    "悬疑故事",
+    "财经",
+    "游戏",
+    "其他",
+]
 
 
 @dataclass
@@ -51,10 +76,55 @@ class PodcastEpisode:
     published_at: str = ""
     transcript_url: str = ""
     transcript_type: str = ""
+    cover_url: str = ""
+    hosts: list[str] = field(default_factory=list)
+    guests: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def extract_podcast_url(raw: str) -> str:
+    """Extract clean URL even when user pastes full mobile share copy."""
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("播客链接不能为空。")
+    if re.match(r"^https?://\S+$", text):
+        return text
+    matches = URL_IN_TEXT_RE.findall(text)
+    if not matches:
+        raise ValueError("未在输入内容中找到有效的 http(s) 播客链接。")
+    # Prefer recognized podcast URLs if multiple appear in share text
+    for u in matches:
+        if XIAOYUZHOU_EPISODE_RE.search(u) or APPLE_PODCAST_ID_RE.search(u):
+            return u.rstrip(".,;:)")
+    return matches[0].rstrip(".,;:)")
+
+
+def normalize_podcast_url(raw_url: str) -> str:
+    """Normalize URL to prevent duplicate transcriptions from tracking params."""
+    clean = extract_podcast_url(raw_url)
+    xyz_m = XIAOYUZHOU_EPISODE_RE.search(clean)
+    if xyz_m:
+        return f"https://www.xiaoyuzhoufm.com/episode/{xyz_m.group(1)}"
+
+    parsed = urlparse(clean)
+    if APPLE_PODCAST_ID_RE.search(clean):
+        qs = parse_qs(parsed.query)
+        kept = {}
+        if "i" in qs and qs["i"]:
+            kept["i"] = qs["i"][0]
+        return urlunparse((parsed.scheme or "https", parsed.netloc, parsed.path.rstrip("/"), "", urlencode(kept), ""))
+
+    # Strip common tracking params for RSS/audio URLs
+    qs = parse_qs(parsed.query)
+    filtered = {
+        k: v[0]
+        for k, v in qs.items()
+        if not k.lower().startswith("utm_") and k.lower() not in {"spm", "fbclid", "from", "share", "s"}
+    }
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", urlencode(filtered), ""))
 
 
 def _strip_html(raw: str) -> str:
@@ -99,7 +169,6 @@ def detect_platform(url: str) -> str:
 
 
 def _find_episode_in_next_data(data: Any) -> dict[str, Any] | None:
-    """Recursively locate Xiaoyuzhou episode dict inside __NEXT_DATA__ JSON."""
     if isinstance(data, dict):
         if "enclosure" in data and isinstance(data["enclosure"], dict) and data["enclosure"].get("url"):
             return data
@@ -107,6 +176,8 @@ def _find_episode_in_next_data(data: Any) -> dict[str, Any] | None:
             source = data["media"].get("source")
             if isinstance(source, dict) and source.get("url"):
                 return data
+        if data.get("eid") and data.get("payType") and data.get("payType") not in ("FREE", ""):
+            return data
         for key in ("episode", "props", "pageProps", "dehydratedState"):
             if key in data:
                 found = _find_episode_in_next_data(data[key])
@@ -122,6 +193,17 @@ def _find_episode_in_next_data(data: Any) -> dict[str, Any] | None:
             if found:
                 return found
     return None
+
+
+def _extract_image_url(obj: Any) -> str:
+    if isinstance(obj, str) and obj.startswith("http"):
+        return obj
+    if isinstance(obj, dict):
+        for key in ("picUrl", "thumbnailUrl", "smallPicUrl", "middlePicUrl", "largePicUrl", "url"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.startswith("http"):
+                return val
+    return ""
 
 
 def parse_xiaoyuzhou_html(page_html: str, source_url: str) -> PodcastEpisode:
@@ -140,8 +222,25 @@ def parse_xiaoyuzhou_html(page_html: str, source_url: str) -> PodcastEpisode:
     if not audio_url and isinstance(ep.get("media"), dict):
         audio_url = (ep["media"].get("source") or {}).get("url", "")
 
+    pay_type = str(ep.get("payType") or "").upper()
+    is_paid = pay_type not in ("", "FREE") and not ep.get("isPurchased")
+    if is_paid and not audio_url:
+        raise ValueError("该单集可能是小宇宙付费或会员专属内容，无法获取完整音频直链。")
+
     podcast_info = ep.get("podcast") or {}
     shownotes = ep.get("shownotes") or ep.get("description") or ""
+    cover_url = _extract_image_url(ep.get("image")) or _extract_image_url(podcast_info.get("image"))
+
+    hosts: list[str] = []
+    author = (podcast_info.get("author") or "").strip()
+    if author:
+        hosts.append(author)
+    podcasters = podcast_info.get("podcasters") or []
+    if isinstance(podcasters, list):
+        for p in podcasters:
+            nick = (p.get("nickname") or "").strip() if isinstance(p, dict) else ""
+            if nick and nick not in hosts:
+                hosts.append(nick)
 
     return PodcastEpisode(
         source_url=source_url,
@@ -152,7 +251,9 @@ def parse_xiaoyuzhou_html(page_html: str, source_url: str) -> PodcastEpisode:
         shownotes=_strip_html(shownotes),
         duration_seconds=_parse_duration(ep.get("duration")),
         published_at=str(ep.get("pubDate") or ""),
-        extra={"eid": ep.get("eid", "")},
+        cover_url=cover_url,
+        hosts=hosts,
+        extra={"eid": ep.get("eid", ""), "pay_type": pay_type},
     )
 
 
@@ -183,6 +284,8 @@ def resolve_apple_podcasts(url: str, timeout: int = 20) -> PodcastEpisode:
     collection = results[0]
     rss_url = collection.get("feedUrl", "")
     podcast_title = collection.get("collectionName") or collection.get("trackName") or ""
+    cover_url = collection.get("artworkUrl600") or collection.get("artworkUrl100") or ""
+    artist = (collection.get("artistName") or "").strip()
 
     matched = None
     for item in results[1:]:
@@ -205,9 +308,10 @@ def resolve_apple_podcasts(url: str, timeout: int = 20) -> PodcastEpisode:
             shownotes=(matched.get("description") or "").strip(),
             duration_seconds=int((matched.get("trackTimeMillis") or 0) / 1000),
             published_at=str(matched.get("releaseDate") or ""),
+            cover_url=matched.get("artworkUrl600") or cover_url,
+            hosts=[artist] if artist else [],
             extra={"podcast_id": podcast_id, "episode_id": str(matched.get("trackId") or "")},
         )
-        # If RSS is available, check for <podcast:transcript> quickly
         if rss_url and ep.audio_url:
             try:
                 rss_ep = resolve_rss(rss_url, match_title=ep.title, timeout=10)
@@ -230,6 +334,9 @@ def parse_rss_xml(xml_bytes: bytes, rss_url: str, match_title: str | None = None
     if channel is None:
         channel = root
     podcast_title = (channel.findtext("title") or "").strip()
+    author = (channel.findtext(f"{{{ITUNES_NS}}}author") or "").strip()
+    itunes_img = channel.find(f"{{{ITUNES_NS}}}image")
+    cover_url = itunes_img.get("href", "") if itunes_img is not None else ""
 
     items = channel.findall("item")
     if not items:
@@ -274,6 +381,8 @@ def parse_rss_xml(xml_bytes: bytes, rss_url: str, match_title: str | None = None
         published_at=(selected.findtext("pubDate") or "").strip(),
         transcript_url=transcript_url,
         transcript_type=transcript_type,
+        cover_url=cover_url,
+        hosts=[author] if author else [],
     )
 
 
@@ -284,10 +393,8 @@ def resolve_rss(rss_url: str, match_title: str | None = None, timeout: int = 20)
 
 
 def resolve_podcast(url: str, timeout: int = 20) -> PodcastEpisode:
-    """Resolve Xiaoyuzhou, Apple Podcasts, RSS, or direct audio URL into PodcastEpisode."""
-    clean_url = (url or "").strip()
-    if not clean_url:
-        raise ValueError("播客链接不能为空。")
+    """Resolve raw URL or share text into a PodcastEpisode."""
+    clean_url = normalize_podcast_url(url)
     platform = detect_platform(clean_url)
     if platform == "xiaoyuzhou":
         return resolve_xiaoyuzhou(clean_url, timeout=timeout)

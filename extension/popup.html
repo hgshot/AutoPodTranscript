@@ -4,108 +4,165 @@
   <meta charset="UTF-8" />
   <title>AutoPodTranscript</title>
   <style>
+    :root {
+      --bg: #0f1115; --card: #171a21; --border: #2b303a;
+      --text: #e6e8ec; --muted: #8f96a3; --accent: #e8a84a;
+      --success: #5cb87a; --danger: #e06c75;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      width: 380px;
-      margin: 0;
-      padding: 14px;
+      width: 380px; background: var(--bg); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
-      background: #0f1115;
-      color: #e6e8ec;
+      padding: 12px;
     }
-    h1 {
-      font-size: 15px;
-      margin: 0 0 10px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
+    header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .brand { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
+    .mic {
+      width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
+      display: flex; align-items: center; justify-content: center; font-size: 14px;
     }
-    label {
-      display: block;
-      font-size: 11px;
-      color: #9aa0aa;
-      margin-top: 8px;
-      margin-bottom: 4px;
+    .dot-status { font-size: 11px; color: var(--muted); }
+    .dot-status.ok { color: var(--success); }
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border); margin-bottom: 10px;
     }
-    input, select, textarea {
-      width: 100%;
-      box-sizing: border-box;
-      border: 1px solid #2b303a;
-      border-radius: 6px;
-      background: #171a21;
-      color: #e6e8ec;
-      padding: 7px 9px;
-      font-size: 12px;
+    .tab {
+      background: none; border: none; color: var(--muted); padding: 7px 0;
+      font-size: 12.5px; cursor: pointer; font-weight: 500;
+      border-bottom: 2px solid transparent;
     }
-    button {
-      margin-top: 10px;
-      width: 100%;
-      border: none;
-      border-radius: 6px;
-      padding: 9px 12px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      background: #e8a84a;
-      color: #14120f;
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .hidden { display: none !important; }
+    label { display: block; font-size: 11px; color: var(--muted); margin: 8px 0 4px; }
+    input, select {
+      width: 100%; background: var(--card); color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 12px; outline: none;
     }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    button.secondary {
-      background: #232833;
-      color: #e6e8ec;
-      margin-top: 6px;
+    input:focus, select:focus { border-color: var(--accent); }
+    .detect-badge {
+      display: inline-block; font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
+      margin-bottom: 5px; background: rgba(92,184,122,0.14); color: var(--success);
+      border: 1px solid rgba(92,184,122,0.3);
     }
-    .hint {
-      font-size: 10.5px;
-      color: #7c828d;
-      margin-top: 4px;
+    .detect-badge.warn {
+      background: rgba(232,168,74,0.1); color: var(--accent);
+      border-color: rgba(232,168,74,0.3);
     }
-    #status {
-      margin-top: 10px;
-      font-size: 12px;
-      color: #9aa0aa;
-      white-space: pre-wrap;
-      word-break: break-word;
+    .btn {
+      width: 100%; border: 1px solid var(--border); background: #20242e; color: var(--text);
+      border-radius: 7px; padding: 8px 10px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; margin-top: 8px;
     }
-    #resultBox { display: none; margin-top: 10px; }
-    #markdown { height: 180px; font-family: ui-monospace, monospace; font-size: 11px; }
+    .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #14120f; }
+    .btn-primary:hover:not(:disabled) { opacity: 0.92; color: #14120f; }
+    .btn-sm { padding: 4px 7px; font-size: 11px; margin-top: 0; width: auto; }
     .row { display: flex; gap: 6px; }
-    .row button { margin-top: 6px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+      padding: 10px; margin-top: 9px;
+    }
+    .prog-bar { height: 5px; background: #0c0e12; border-radius: 999px; overflow: hidden; margin: 6px 0 8px; }
+    .prog-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s; }
+    .step-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); padding: 2px 0; }
+    .step-row.done { color: var(--success); }
+    .step-row.active { color: var(--accent); font-weight: 600; }
+    .hint { font-size: 10.5px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+    .err-text { font-size: 11.5px; color: var(--danger); margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+    .tag {
+      display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      background: #232834; color: #c4cad4; margin: 3px 3px 0 0;
+    }
+    .tag.cat { color: var(--accent); background: rgba(232,168,74,0.12); }
+    .hist-list { max-height: 310px; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 7px; }
+    .hist-item {
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 9px;
+    }
+    .hist-title { font-size: 12px; font-weight: 600; line-height: 1.35; }
+    .hist-meta { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    .hist-actions { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
-  <h1>🎙️ AutoPodTranscript</h1>
-
-  <label for="apiBase">私有云端服务地址</label>
-  <input id="apiBase" type="url" placeholder="https://your-service.cloud.run" />
-
-  <label for="accessToken">访问口令 (X-API-Key，仅保存在本机)</label>
-  <input id="accessToken" type="password" placeholder="粘贴你的 AUTOPOD_ACCESS_TOKEN" />
-
-  <label for="googleToken">Google OAuth Token（可选：填了自动存为 Google Doc）</label>
-  <input id="googleToken" type="password" placeholder="留空则在下方显示文稿供一键复制" />
-  <div class="hint">不填此项时不会写入 Google Docs，结果会直接显示在下面并保留至下次运行。</div>
-
-  <label for="podUrl">当前播客链接（可手动粘贴小宇宙 / Apple / RSS）</label>
-  <input id="podUrl" type="url" placeholder="https://www.xiaoyuzhoufm.com/episode/..." />
-
-  <label for="provider">转录引擎</label>
-  <select id="provider">
-    <option value="auto">自动（≤24MB 优先 Groq，长音频走 Gemini）</option>
-    <option value="gemini">Google AI Studio (Gemini 原生音频)</option>
-    <option value="groq">Groq Whisper (极速逐字稿)</option>
-  </select>
-
-  <button id="processBtn">一键解析并生成文稿</button>
-  <div id="status">就绪（处理 1 小时播客约需 30~120 秒，请保持弹窗打开）</div>
-
-  <div id="resultBox">
-    <label for="markdown">结果 Markdown（可直接粘贴到 Gemini / 其他 Agent）</label>
-    <textarea id="markdown" readonly></textarea>
-    <div class="row">
-      <button id="copyBtn" class="secondary">复制 Markdown</button>
-      <button id="openDriveBtn" class="secondary" style="display:none;">打开 Google Doc</button>
+  <header>
+    <div class="brand">
+      <div class="mic">🎙️</div>
+      <span>AutoPodTranscript</span>
     </div>
-  </div>
+    <span class="dot-status" id="connBadge">未配置</span>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="parse" type="button">解析</button>
+    <button class="tab" data-tab="history" type="button">历史</button>
+    <button class="tab" data-tab="settings" type="button">设置</button>
+  </nav>
+
+  <!-- TAB 1: PARSE -->
+  <section id="tab-parse">
+    <div id="detectBadge" class="detect-badge warn">请粘贴小宇宙 / Apple / RSS 链接</div>
+    <input id="podUrl" type="text" placeholder="粘贴播客链接或整段 App 分享文案..." />
+    <label for="provider">转录引擎</label>
+    <select id="provider">
+      <option value="auto">自动（Gemini / Groq）</option>
+      <option value="gemini">Google AI Studio (Gemini 原生音频)</option>
+      <option value="groq">Groq Whisper (极速逐字稿)</option>
+    </select>
+    <button class="btn btn-primary" id="submitBtn" type="button">开始解析并永久入库</button>
+
+    <!-- Live 5-Step Progress Card -->
+    <div id="progressCard" class="card hidden">
+      <div style="display:flex;justify-content:space-between;font-size:12px;">
+        <strong id="progressHeadline">正在解析转录...</strong>
+        <span id="progressPct" style="color:var(--accent);font-family:monospace;">0%</span>
+      </div>
+      <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+      <div id="stepList">
+        <div class="step-row" data-step="resolving"><span>1. 解析链接与音频直链</span><span class="st">等待中</span></div>
+        <div class="step-row" data-step="downloading"><span>2. 下载音频</span><span class="st">等待中</span></div>
+        <div class="step-row" data-step="transcribing"><span>3. AI 音频转录</span><span class="st">等待中</span></div>
+        <div class="step-row" data-step="classifying"><span>4. AI 分类与主播提取</span><span class="st">等待中</span></div>
+        <div class="step-row" data-step="saving"><span>5. 写入云端工作台</span><span class="st">等待中</span></div>
+      </div>
+      <div class="hint" id="progressDetail">可关闭弹窗，后台完成后将弹出系统通知。</div>
+    </div>
+
+    <!-- Completed Card -->
+    <div id="doneCard" class="card hidden">
+      <div style="font-size:11.5px;color:var(--success);font-weight:600;margin-bottom:5px;">✓ 已永久存入云端工作台</div>
+      <div id="doneTitle" style="font-size:13px;font-weight:600;line-height:1.4;"></div>
+      <div id="doneMeta" class="hist-meta"></div>
+      <div id="doneTags"></div>
+      <button class="btn btn-primary" id="openConsoleResultBtn" type="button">打开控制台 / 同步 Google Doc ↗</button>
+      <div class="row">
+        <button class="btn" id="openDocBtn" style="display:none;" type="button">Google Doc ↗</button>
+        <button class="btn" id="downloadMdBtn" type="button">下载 .md</button>
+        <button class="btn" id="copyMdBtn" type="button">复制全文</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="err-text hidden"></div>
+  </section>
+
+  <!-- TAB 2: HISTORY -->
+  <section id="tab-history" class="hidden">
+    <input id="histSearch" type="text" placeholder="搜索节目、标题、主播或主题词..." />
+    <div id="histList" class="hist-list"><div class="hint">加载云端历史中...</div></div>
+    <button class="btn" id="openConsoleHistBtn" type="button">打开 Web 控制台 ↗</button>
+  </section>
+
+  <!-- TAB 3: SETTINGS -->
+  <section id="tab-settings" class="hidden">
+    <label for="apiBase">私有云端服务地址</label>
+    <input id="apiBase" type="url" placeholder="https://your-service.cloud.run" />
+    <label for="accessToken">访问口令 (X-API-Key，仅存本机)</label>
+    <input id="accessToken" type="password" placeholder="粘贴你的 AUTOPOD_ACCESS_TOKEN" />
+    <button class="btn btn-primary" id="saveSettingsBtn" type="button">保存设置</button>
+    <div id="settingsStatus" class="hint"></div>
+    <div class="hint">说明：凭据仅保存在本机 <code>chrome.storage.local</code>，不随浏览器同步上传。</div>
+  </section>
 
   <script src="popup.js"></script>
 </body>
