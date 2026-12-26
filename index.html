@@ -533,12 +533,16 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
+      browserLocalPersistence,
       getAuth,
       GoogleAuthProvider,
       onAuthStateChanged,
+      setPersistence,
       signInWithPopup,
       signOut,
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+    const GDRIVE_STORAGE_KEY = "autopod_gdrive_auth_v1";
 
     const DRIVE_SCOPES = [
       "https://www.googleapis.com/auth/drive.file",
@@ -637,11 +641,57 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       return resp.json();
     }
 
+    function saveDriveToken(token, expiry, uid) {
+      state.gdriveToken = token || "";
+      state.gdriveExpiry = expiry || 0;
+      try {
+        if (state.gdriveToken && state.gdriveExpiry > Date.now() && uid) {
+          localStorage.setItem(GDRIVE_STORAGE_KEY, JSON.stringify({ token: state.gdriveToken, expiry: state.gdriveExpiry, uid }));
+        } else {
+          localStorage.removeItem(GDRIVE_STORAGE_KEY);
+        }
+      } catch {}
+    }
+
+    function loadDriveToken(uid) {
+      if (!uid) return;
+      try {
+        const raw = localStorage.getItem(GDRIVE_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.uid === uid && parsed.token && Number(parsed.expiry) > Date.now() + 60 * 1000) {
+          state.gdriveToken = parsed.token;
+          state.gdriveExpiry = Number(parsed.expiry);
+        } else {
+          localStorage.removeItem(GDRIVE_STORAGE_KEY);
+          state.gdriveToken = "";
+          state.gdriveExpiry = 0;
+        }
+      } catch {}
+    }
+
+    function clearDriveToken() {
+      state.gdriveToken = "";
+      state.gdriveExpiry = 0;
+      try { localStorage.removeItem(GDRIVE_STORAGE_KEY); } catch {}
+    }
+
     function updateDriveAuthUI() {
-      const ok = Boolean(state.gdriveToken && Date.now() < state.gdriveExpiry);
-      $("driveAuthStatus").textContent = ok ? "● Google Drive 已授权" : "Google Drive 未授权";
-      $("driveAuthStatus").style.color = ok ? "var(--success)" : "var(--text-muted)";
-      $("authDriveBtn").textContent = ok ? "重新授权 Drive" : "授权 Drive 自动写 Doc";
+      const remainMs = state.gdriveExpiry - Date.now();
+      const ok = Boolean(state.gdriveToken && remainMs > 0);
+      const badge = $("driveAuthStatus");
+      if (ok) {
+        const mins = Math.max(1, Math.round(remainMs / 60000));
+        badge.textContent = "● Google Drive 已授权";
+        badge.title = `刷新页面不丢失（约剩 ${mins} 分钟，Google 浏览器令牌单次最长 1 小时）`;
+        badge.style.color = "var(--success)";
+        $("authDriveBtn").textContent = "续期 Drive";
+      } else {
+        badge.textContent = state.user ? "Drive 授权已过期" : "Google Drive 未授权";
+        badge.title = "点击一键续期后，网页内转录新播客与修改保存都会自动同步 Google Doc";
+        badge.style.color = "var(--text-muted)";
+        $("authDriveBtn").textContent = "授权 Drive 自动写 Doc";
+      }
     }
 
     function renderAuthArea() {
@@ -657,15 +707,14 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         <button class="btn btn-sm" id="logoutBtn" type="button">退出</button>
       `;
       $("logoutBtn").onclick = async () => {
-        state.gdriveToken = "";
-        state.gdriveExpiry = 0;
+        clearDriveToken();
         updateDriveAuthUI();
         await signOut(state.auth);
         showBanner("");
       };
     }
 
-    async function doGoogleSignIn(withDriveScopes = true) {
+    async function doGoogleSignIn(withDriveScopes = true, forceConsent = false) {
       if (!state.auth) {
         showBanner("Firebase 登录尚未配置。", "error");
         return;
@@ -674,23 +723,31 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (withDriveScopes) {
         for (const s of DRIVE_SCOPES) provider.addScope(s);
       }
-      provider.setCustomParameters({ prompt: withDriveScopes ? "consent" : "select_account" });
+      const params = {};
+      if (state.user && state.user.email) {
+        params.login_hint = state.user.email;
+      } else if (!forceConsent) {
+        params.prompt = "select_account";
+      }
+      if (forceConsent) params.prompt = "consent";
+      if (Object.keys(params).length) provider.setCustomParameters(params);
       try {
         const result = await signInWithPopup(state.auth, provider);
         const cred = GoogleAuthProvider.credentialFromResult(result);
         if (cred && cred.accessToken) {
-          state.gdriveToken = cred.accessToken;
-          state.gdriveExpiry = Date.now() + 55 * 60 * 1000;
+          saveDriveToken(cred.accessToken, Date.now() + 55 * 60 * 1000, result.user.uid);
+        } else if (withDriveScopes) {
+          showBanner("未获取到 Google Drive 授权令牌，请再点一次「授权 Drive 自动写 Doc」并勾选权限。", "error");
         }
         updateDriveAuthUI();
-        showBanner("");
+        if (cred && cred.accessToken) showBanner("");
       } catch (err) {
         showBanner(`登录/授权失败：${err.message}`, "error");
       }
     }
 
     $("googleSignInBtn").onclick = () => doGoogleSignIn(true);
-    $("authDriveBtn").onclick = () => doGoogleSignIn(true);
+    $("authDriveBtn").onclick = () => doGoogleSignIn(true, false);
 
     async function loadUsage() {
       try {
@@ -1015,8 +1072,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         loadUsage();
       } catch (err) {
         if (/401|Invalid Credentials|UNAUTHENTICATED/i.test(err.message)) {
-          state.gdriveToken = "";
-          state.gdriveExpiry = 0;
+          clearDriveToken();
           updateDriveAuthUI();
         }
         showBanner(`同步 Google Doc 失败：${err.message}`, "error");
@@ -1144,7 +1200,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         setStepper("completed", 100, res.cached ? "命中云端缓存，已就绪！" : "转录、分类并入库完成！");
         $("podInput").value = "";
         await Promise.all([loadItems(), loadUsage()]);
-        showBanner(res.drive_url ? "✅ 已完成并自动同步 Google Doc！" : "✅ 已永久存入云端工作台！可在详情页一键同步 Google Doc。");
+        showBanner(res.drive_url ? "✅ 已完成并自动同步至 Google Doc（播客文字稿/<节目名称>/）！" : "✅ 已永久存入云端工作台！可在详情页一键同步 Google Doc。");
         openDetail(res.cache_key);
       } catch (err) {
         clearInterval(state.pollTimer);
@@ -1207,12 +1263,19 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (!fb.apiKey) return;
       const app = initializeApp(fb);
       state.auth = getAuth(app);
+      try {
+        await setPersistence(state.auth, browserLocalPersistence);
+      } catch {}
       onAuthStateChanged(state.auth, async (user) => {
         state.user = user;
         renderAuthArea();
         if (user) {
+          loadDriveToken(user.uid);
+          updateDriveAuthUI();
           switchMainTab("console");
         } else {
+          clearDriveToken();
+          updateDriveAuthUI();
           $("loginGate").classList.remove("hidden");
           $("dashboardRoot").classList.add("hidden");
         }
