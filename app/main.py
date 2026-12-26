@@ -31,6 +31,14 @@ from pydantic import BaseModel, Field
 from app.auth import get_firebase_web_config, require_auth
 from app.drive_sync import pull_text_from_google_doc, sync_episode_to_google_doc
 from app.monitoring import fetch_cloud_run_usage
+from app.oauth_drive import (
+    build_auth_url,
+    disconnect_drive_oauth,
+    exchange_code_for_tokens,
+    get_drive_oauth_status,
+    get_server_drive_access_token,
+    verify_state,
+)
 from app.resolver import XIAOYUZHOU_CATEGORIES, normalize_podcast_url, resolve_podcast
 from app.service import enrich_with_markdown, process_podcast_url
 from app.store import PodcastStore
@@ -60,7 +68,7 @@ class ProcessRequest(BaseModel):
     provider: str = Field(default="auto", description="auto | gemini | groq")
     force_refresh: bool = Field(default=False, description="忽略缓存强制重新转录")
     async_mode: bool = Field(default=False, description="True 时返回 job_id 供轮询进度")
-    save_to_drive: bool = Field(default=False, description="是否同步写入 Google Doc")
+    save_to_drive: bool | None = Field(default=None, description="默认 None：只要存在 Drive 授权（服务端永久授权或请求令牌）即自动写 Google Doc")
     as_google_doc: bool = Field(default=True, description="True 时创建/更新 Google Doc")
     drive_folder_id: str | None = Field(default=None, description="可选 Google Drive 文件夹 ID")
     job_id: str | None = Field(default=None, description="可选客户端指定的 job_id（供同步请求同时轮询 Firestore 真实进度）")
@@ -71,12 +79,21 @@ class SyncDocRequest(BaseModel):
     google_access_token: str | None = None
 
 
-def _extract_google_token(request: Request, body_token: str | None = None) -> str:
-    return (
+def _external_origin(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _extract_google_token(request: Request, body_token: str | None = None, allow_server: bool = True) -> str:
+    tok = (
         (body_token or "").strip()
         or (request.headers.get("X-Drive-Token") or "").strip()
         or (request.headers.get("X-Google-Access-Token") or "").strip()
     )
+    if not tok and allow_server:
+        tok = get_server_drive_access_token(store)
+    return tok
 
 
 class UpdateEpisodeRequest(BaseModel):
@@ -97,13 +114,14 @@ def _run_job_bg(job_id: str, payload: ProcessRequest, drive_token: str | None) -
     def _progress(stage: str, pct: int, detail: str) -> None:
         store.update_job(job_id, status="processing", stage=stage, progress=pct, detail=detail)
 
+    effective_save = bool(drive_token) if payload.save_to_drive is None else bool(payload.save_to_drive and drive_token)
     try:
         result = process_podcast_url(
             url=payload.url,
             store=store,
             provider=payload.provider,
             force_refresh=payload.force_refresh,
-            save_to_drive=payload.save_to_drive,
+            save_to_drive=effective_save,
             drive_access_token=drive_token,
             drive_folder_id=payload.drive_folder_id,
             as_google_doc=payload.as_google_doc,
@@ -274,6 +292,58 @@ def api_me(user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     }
 
 
+@app.get("/api/oauth/google/status", dependencies=[Depends(require_auth)])
+def api_oauth_google_status() -> dict[str, Any]:
+    return get_drive_oauth_status(store)
+
+
+@app.get("/api/oauth/google/start", dependencies=[Depends(require_auth)])
+def api_oauth_google_start(request: Request, user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    origin = _external_origin(request)
+    redirect_uri = f"{origin}/oauth/google/callback"
+    hint = user.get("email") if user.get("auth_type") == "firebase" else ""
+    try:
+        return {"auth_url": build_auth_url(redirect_uri=redirect_uri, login_hint=hint or ""), "redirect_uri": redirect_uri}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/oauth/google", dependencies=[Depends(require_auth)])
+def api_oauth_google_disconnect() -> dict[str, Any]:
+    disconnect_drive_oauth(store)
+    return {"connected": False}
+
+
+@app.get("/oauth/google/callback", response_class=HTMLResponse)
+def oauth_google_callback(request: Request, code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+    def _page(title: str, body: str, ok: bool = True) -> HTMLResponse:
+        color = "#5fd68a" if ok else "#f27979"
+        redirect_script = "<script>setTimeout(()=>{location.href='/';},1800);</script>" if ok else ""
+        return HTMLResponse(
+            f'<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>{html_lib.escape(title)}</title>'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<style>body{background:#0f1115;color:#eef0f4;font-family:system-ui,sans-serif;display:flex;align-items:center;'
+            'justify-content:center;min-height:100vh;margin:0;padding:1rem;}.card{background:#181b21;border:1px solid #2b303a;'
+            'border-radius:14px;padding:1.8rem;max-width:440px;text-align:center;}a{color:#e8a84a;}</style></head>'
+            f'<body><div class="card"><h2 style="color:{color};margin-top:0;">{html_lib.escape(title)}</h2>'
+            f'<p>{html_lib.escape(body)}</p><p><a href="/">立即返回控制台 →</a></p></div>{redirect_script}</body></html>',
+            status_code=200 if ok else 400,
+        )
+
+    if error:
+        return _page("授权已取消或失败", f"Google 返回错误：{error}", ok=False)
+    if not code or not verify_state(state):
+        return _page("授权校验失败", "状态签名无效或已过期，请回到控制台重新发起授权。", ok=False)
+    redirect_uri = f"{_external_origin(request)}/oauth/google/callback"
+    try:
+        res = exchange_code_for_tokens(code=code, redirect_uri=redirect_uri, store=store)
+        return _page("Google Drive 永久授权成功", f"已绑定 {res['email']}，网页、插件与 MCP 现在都会自动归档 Google Doc。", ok=True)
+    except PermissionError as exc:
+        return _page("账号不在白名单", str(exc), ok=False)
+    except Exception as exc:
+        return _page("换取授权令牌失败", str(exc), ok=False)
+
+
 @app.post("/api/resolve", dependencies=[Depends(require_auth)])
 def api_resolve(payload: ResolveRequest) -> dict[str, Any]:
     try:
@@ -286,6 +356,7 @@ def api_resolve(payload: ResolveRequest) -> dict[str, Any]:
 @app.post("/api/process", dependencies=[Depends(require_auth)])
 def api_process(payload: ProcessRequest, request: Request) -> Any:
     drive_token = _extract_google_token(request, payload.google_access_token) or None
+    effective_save = bool(drive_token) if payload.save_to_drive is None else bool(payload.save_to_drive and drive_token)
     try:
         canonical = normalize_podcast_url(payload.url)
     except ValueError as exc:
@@ -322,7 +393,7 @@ def api_process(payload: ProcessRequest, request: Request) -> Any:
             store=store,
             provider=payload.provider,
             force_refresh=payload.force_refresh,
-            save_to_drive=payload.save_to_drive,
+            save_to_drive=effective_save,
             drive_access_token=drive_token,
             drive_folder_id=payload.drive_folder_id,
             as_google_doc=payload.as_google_doc,
@@ -629,7 +700,7 @@ def api_usage() -> dict[str, Any]:
         "secrets": {
             "active_count": sum(
                 1
-                for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "AUTOPOD_ACCESS_TOKEN")
+                for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "AUTOPOD_ACCESS_TOKEN", "GOOGLE_OAUTH_CLIENT_SECRET")
                 if os.getenv(k)
             ),
             "free_tier_versions": 6,
@@ -652,7 +723,7 @@ MCP_TOOLS = [
     },
     {
         "name": "get_podcast_transcript",
-        "description": "获取小宇宙、Apple Podcasts 或 RSS 单集的摘要、分类与完整逐字稿（自动永久存入 Firestore）。",
+        "description": "获取小宇宙、Apple Podcasts 或 RSS 单集的摘要、分类与完整逐字稿（自动永久存入 Firestore；若已授权 Google Drive 也会自动同步 Google Doc）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -717,11 +788,14 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
                     {"content": [{"type": "text", "text": json.dumps(ep.to_dict(), ensure_ascii=False, indent=2)}]},
                 )
             if name == "get_podcast_transcript":
+                srv_drive_tok = get_server_drive_access_token(store) or None
                 rec = process_podcast_url(
                     url=args["url"],
                     store=store,
                     provider=args.get("provider", "auto"),
                     force_refresh=bool(args.get("force_refresh", False)),
+                    save_to_drive=bool(srv_drive_tok),
+                    drive_access_token=srv_drive_tok,
                 )
                 return _mcp_result(
                     req_id,

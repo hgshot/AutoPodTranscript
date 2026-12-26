@@ -536,6 +536,35 @@ class PodcastStore:
                 self._persist_local()
         return clean
 
+    def get_drive_oauth(self) -> dict[str, Any]:
+        if self.use_firestore:
+            doc = self._fs_get_doc("settings/drive_oauth")
+            return dict(doc or {})
+        with self._lock:
+            return dict(self._state["settings"].get("drive_oauth") or {})
+
+    def set_drive_oauth(self, data: dict[str, Any]) -> None:
+        payload = {
+            "refresh_token": str(data.get("refresh_token") or ""),
+            "email": str(data.get("email") or ""),
+            "scope": str(data.get("scope") or ""),
+            "updated_at": float(data.get("updated_at") or time.time()),
+        }
+        if self.use_firestore:
+            self._fs_put_doc("settings/drive_oauth", payload)
+        else:
+            with self._lock:
+                self._state["settings"]["drive_oauth"] = payload
+                self._persist_local()
+
+    def clear_drive_oauth(self) -> None:
+        if self.use_firestore:
+            self._fs_delete_doc("settings/drive_oauth")
+        else:
+            with self._lock:
+                self._state["settings"].pop("drive_oauth", None)
+                self._persist_local()
+
     # --- Jobs API (with real 5-step progress) ---
 
     def create_job(self, job_id: str, source_url: str, provider: str = "auto") -> dict[str, Any]:

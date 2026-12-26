@@ -555,6 +555,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       idToken: "",
       gdriveToken: "",
       gdriveExpiry: 0,
+      serverDrive: { configured: false, connected: false },
       categories: [],
       customTopics: [],
       allItems: [],
@@ -681,21 +682,65 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       try { localStorage.removeItem(GDRIVE_STORAGE_KEY); } catch {}
     }
 
+    function hasLocalDriveToken() {
+      return Boolean(state.gdriveToken && Date.now() < state.gdriveExpiry);
+    }
+
+    function hasAnyDriveAuth() {
+      return Boolean((state.serverDrive && state.serverDrive.connected) || hasLocalDriveToken());
+    }
+
     function updateDriveAuthUI() {
+      const badge = $("driveAuthStatus");
+      const btn = $("authDriveBtn");
+      const srv = state.serverDrive || {};
+      if (srv.connected) {
+        badge.textContent = "● Google Drive 已永久授权";
+        badge.title = `服务端已保存长期令牌（${srv.email || "hgshot@gmail.com"}），网页、插件、手机与 MCP 全部自动同步 Google Doc`;
+        badge.style.color = "var(--success)";
+        btn.textContent = "重新绑定 Drive";
+        return;
+      }
+      if (srv.configured) {
+        badge.textContent = "Google Drive 未永久绑定";
+        badge.title = "点击一次授权后，网页、插件、手机与 MCP 均可自动归档 Google Doc（无需每小时续期）";
+        badge.style.color = "var(--text-muted)";
+        btn.textContent = "永久授权 Google Drive";
+        return;
+      }
       const remainMs = state.gdriveExpiry - Date.now();
       const ok = Boolean(state.gdriveToken && remainMs > 0);
-      const badge = $("driveAuthStatus");
       if (ok) {
         const mins = Math.max(1, Math.round(remainMs / 60000));
         badge.textContent = "● Google Drive 已授权";
-        badge.title = `刷新页面不丢失（约剩 ${mins} 分钟，Google 浏览器令牌单次最长 1 小时）`;
+        badge.title = `刷新页面不丢失（约剩 ${mins} 分钟，配置服务端 OAuth 后可永久免续期）`;
         badge.style.color = "var(--success)";
-        $("authDriveBtn").textContent = "续期 Drive";
+        btn.textContent = "续期 Drive";
       } else {
         badge.textContent = state.user ? "Drive 授权已过期" : "Google Drive 未授权";
         badge.title = "点击一键续期后，网页内转录新播客与修改保存都会自动同步 Google Doc";
         badge.style.color = "var(--text-muted)";
-        $("authDriveBtn").textContent = "授权 Drive 自动写 Doc";
+        btn.textContent = "授权 Drive 自动写 Doc";
+      }
+    }
+
+    async function loadServerDriveStatus() {
+      try {
+        state.serverDrive = await apiFetch("/api/oauth/google/status");
+      } catch {
+        state.serverDrive = { configured: false, connected: false };
+      }
+      updateDriveAuthUI();
+    }
+
+    async function startServerDriveOAuth() {
+      try {
+        const res = await apiFetch("/api/oauth/google/start");
+        if (res && res.auth_url) {
+          location.href = res.auth_url;
+        }
+      } catch (err) {
+        showBanner(`发起永久授权失败：${err.message}`, "error");
       }
     }
 
@@ -713,6 +758,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       `;
       $("logoutBtn").onclick = async () => {
         clearDriveToken();
+        state.serverDrive = { configured: false, connected: false };
         state.epCache.clear();
         state.inFlightEp.clear();
         state.allItems = [];
@@ -758,7 +804,13 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
     }
 
     $("googleSignInBtn").onclick = () => doGoogleSignIn(true);
-    $("authDriveBtn").onclick = () => doGoogleSignIn(true, false);
+    $("authDriveBtn").onclick = () => {
+      if (state.serverDrive && state.serverDrive.configured) {
+        startServerDriveOAuth();
+      } else {
+        doGoogleSignIn(true, false);
+      }
+    };
 
     async function loadUsage() {
       try {
@@ -968,7 +1020,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         $("dashboardRoot").classList.remove("hidden");
         updateDriveAuthUI();
         state.loadedOnce = true;
-        await Promise.all([loadItems(), loadUsage()]);
+        await Promise.all([loadItems(), loadUsage(), loadServerDriveStatus()]);
       } catch (err) {
         state.loadedOnce = false;
         $("loginGate").classList.remove("hidden");
@@ -1139,11 +1191,12 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
 
     async function autoMirrorIfLinked() {
       if (!state.currentEp?.doc_id) return false;
-      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) return false;
+      if (!hasAnyDriveAuth()) return false;
+      const body = hasLocalDriveToken() ? { google_access_token: state.gdriveToken } : {};
       await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/sync-doc`, {
         method: "POST",
-        includeDrive: true,
-        body: JSON.stringify({ google_access_token: state.gdriveToken }),
+        includeDrive: hasLocalDriveToken(),
+        body: JSON.stringify(body),
       });
       return true;
     }
@@ -1203,16 +1256,21 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
 
     $("detailSyncDocBtn").onclick = async () => {
       if (!state.currentEp) return;
-      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) {
+      if (!hasAnyDriveAuth()) {
+        if (state.serverDrive && state.serverDrive.configured) {
+          startServerDriveOAuth();
+          return;
+        }
         await doGoogleSignIn(true);
-        if (!state.gdriveToken) return;
+        if (!hasLocalDriveToken()) return;
       }
       $("detailSyncDocBtn").disabled = true;
       try {
+        const body = hasLocalDriveToken() ? { google_access_token: state.gdriveToken } : {};
         const res = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/sync-doc`, {
           method: "POST",
-          includeDrive: true,
-          body: JSON.stringify({ google_access_token: state.gdriveToken }),
+          includeDrive: hasLocalDriveToken(),
+          body: JSON.stringify(body),
         });
         state.currentEp.drive_url = res.url;
         state.currentEp.doc_id = res.doc_id;
@@ -1237,15 +1295,20 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
 
     $("detailPullDocBtn").onclick = async () => {
       if (!state.currentEp) return;
-      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) {
+      if (!hasAnyDriveAuth()) {
+        if (state.serverDrive && state.serverDrive.configured) {
+          startServerDriveOAuth();
+          return;
+        }
         await doGoogleSignIn(true);
-        if (!state.gdriveToken) return;
+        if (!hasLocalDriveToken()) return;
       }
       try {
+        const body = hasLocalDriveToken() ? { google_access_token: state.gdriveToken } : {};
         const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/pull-doc`, {
           method: "POST",
-          includeDrive: true,
-          body: JSON.stringify({ google_access_token: state.gdriveToken }),
+          includeDrive: hasLocalDriveToken(),
+          body: JSON.stringify(body),
         });
         state.currentEp = updated;
         state.epCache.set(updated.cache_key, updated);
@@ -1329,7 +1392,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (!rawUrl) return;
       const provider = $("providerSelect").value;
       const jobId = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      const hasDrive = Boolean(state.gdriveToken && Date.now() < state.gdriveExpiry);
+      const hasDrive = hasAnyDriveAuth();
+      const useLocal = hasLocalDriveToken();
 
       $("submitBtn").disabled = true;
       showBanner("");
@@ -1345,7 +1409,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       try {
         const res = await apiFetch("/api/process", {
           method: "POST",
-          includeDrive: hasDrive,
+          includeDrive: useLocal,
           body: JSON.stringify({
             url: rawUrl,
             provider,
@@ -1353,7 +1417,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
             async_mode: false,
             save_to_drive: hasDrive,
             as_google_doc: true,
-            google_access_token: hasDrive ? state.gdriveToken : null,
+            google_access_token: useLocal ? state.gdriveToken : null,
           }),
         });
         clearInterval(state.pollTimer);

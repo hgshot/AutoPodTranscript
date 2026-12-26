@@ -313,5 +313,72 @@ class TestTranscriberAndDriveFolder(unittest.TestCase):
             self.assertEqual(res2["folder_path"], "播客文字稿/未分类节目")
 
 
+class TestServerSideOAuth(unittest.TestCase):
+    def setUp(self) -> None:
+        self.orig_cid = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
+        self.orig_csec = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET")
+        self.orig_tok = os.environ.get("AUTOPOD_ACCESS_TOKEN")
+        os.environ["GOOGLE_OAUTH_CLIENT_ID"] = "test-client-id"
+        os.environ["GOOGLE_OAUTH_CLIENT_SECRET"] = "test-client-secret"
+        os.environ["AUTOPOD_ACCESS_TOKEN"] = "secret-test-token"
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        for k, orig in (
+            ("GOOGLE_OAUTH_CLIENT_ID", self.orig_cid),
+            ("GOOGLE_OAUTH_CLIENT_SECRET", self.orig_csec),
+            ("AUTOPOD_ACCESS_TOKEN", self.orig_tok),
+        ):
+            if orig is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = orig
+        store.clear_drive_oauth()
+
+    def test_oauth_state_signing_and_tamper_detection(self) -> None:
+        from urllib.parse import parse_qs, urlparse
+        from app.oauth_drive import build_auth_url, verify_state
+
+        url = build_auth_url("https://example.com/oauth/google/callback", login_hint="hgshot@gmail.com")
+        q = parse_qs(urlparse(url).query)
+        st = q["state"][0]
+        self.assertEqual(q["access_type"][0], "offline")
+        self.assertTrue(verify_state(st))
+        self.assertFalse(verify_state(st[:-1] + ("0" if st[-1] != "0" else "1")))
+        self.assertFalse(verify_state("invalid"))
+
+    def test_oauth_status_never_leaks_refresh_token_and_caches_refresh(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from app.oauth_drive import disconnect_drive_oauth, get_server_drive_access_token
+
+        self.assertEqual(self.client.get("/api/oauth/google/status").status_code, 401)
+        hdr = {"X-API-Key": "secret-test-token"}
+        s0 = self.client.get("/api/oauth/google/status", headers=hdr)
+        self.assertEqual(s0.status_code, 200)
+        self.assertTrue(s0.json()["configured"])
+        self.assertFalse(s0.json()["connected"])
+
+        store.set_drive_oauth({"refresh_token": "super-secret-rt", "email": "hgshot@gmail.com"})
+        s1 = self.client.get("/api/oauth/google/status", headers=hdr)
+        self.assertTrue(s1.json()["connected"])
+        self.assertNotIn("super-secret-rt", s1.text)
+        self.assertNotIn("refresh_token", s1.json())
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"access_token": "minted-at-1", "expires_in": 3600}
+        with patch("app.oauth_drive.requests.post", return_value=mock_resp) as post_mock:
+            t1 = get_server_drive_access_token(store)
+            t2 = get_server_drive_access_token(store)
+            self.assertEqual(t1, "minted-at-1")
+            self.assertEqual(t2, "minted-at-1")
+            self.assertEqual(post_mock.call_count, 1)
+
+        with patch("app.oauth_drive.requests.post") as revoke_mock:
+            disconnect_drive_oauth(store)
+            self.assertEqual(revoke_mock.call_count, 1)
+        self.assertFalse(self.client.get("/api/oauth/google/status", headers=hdr).json()["connected"])
+
+
 if __name__ == "__main__":
     unittest.main()
