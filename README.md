@@ -25,7 +25,7 @@ AutoPodTranscript 是一套面向**个人自部署、默认私有鉴权**的播�
 - `AUTOPOD_ACCESS_TOKEN`（**必填**）：你的私有访问口令，建议用 `secrets.token_urlsafe(32)` 生成
 - `GEMINI_API_KEY`：Google AI Studio API Key（支持原生音频理解，适合长播客，可单独使用）
 - `GROQ_API_KEY`（可选）：Groq API Key（`whisper-large-v3-turbo` 极速逐字稿，≤24MB 优先走 Groq）
-- `GEMINI_MODEL`（可选，默认 `gemini-2.5-flash`）
+- `GEMINI_MODEL`（可选，默认 `gemini-3.5-flash-lite`，404 时自动回退 `gemini-flash-latest`）
 - `GROQ_WHISPER_MODEL`（可选，默认 `whisper-large-v3-turbo`）
 - `DRIVE_FOLDER_ID`（可选，默认备份目录）
 

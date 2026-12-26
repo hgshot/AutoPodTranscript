@@ -153,7 +153,10 @@ def transcribe_with_gemini(
     key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("未配置 GEMINI_API_KEY，无法使用 Google AI Studio 后端。")
-    model_name = (model or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    model_name = (model or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    fallback_models = [model_name]
+    if "gemini-flash-latest" not in fallback_models:
+        fallback_models.append("gemini-flash-latest")
 
     uploaded = _gemini_upload_file(key, filepath, mime_type, episode.title)
     file_uri = uploaded.get("uri", "")
@@ -168,30 +171,45 @@ def transcribe_with_gemini(
             "## 整理文稿\n"
             "按话题分段并尽量保留对话/论述细节、标注时间点与说话人切换，忠实于原音频内容，不要编造。"
         )
-        gen_url = f"{GEMINI_API_BASE}/v1beta/models/{model_name}:generateContent"
-        resp = requests.post(
-            gen_url,
-            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-            json={
-                "contents": [
-                    {
-                        "parts": [
-                            {"file_data": {"mime_type": mime_type, "file_uri": file_uri}},
-                            {"text": prompt},
-                        ]
-                    }
-                ],
-                "generationConfig": {"temperature": 0.2},
-            },
-            timeout=300,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
+        payload: dict[str, Any] | None = None
+        used_model = model_name
+        last_err: Exception | None = None
+        for candidate_model in fallback_models:
+            gen_url = f"{GEMINI_API_BASE}/v1beta/models/{candidate_model}:generateContent"
+            resp = requests.post(
+                gen_url,
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"file_data": {"mime_type": mime_type, "file_uri": file_uri}},
+                                {"text": prompt},
+                            ]
+                        }
+                    ],
+                    "generationConfig": {"temperature": 0.2},
+                },
+                timeout=300,
+            )
+            if resp.status_code == 404:
+                last_err = RuntimeError(f"模型 {candidate_model} 返回 404: {resp.text[:300]}")
+                continue
+            resp.raise_for_status()
+            payload = resp.json()
+            used_model = candidate_model
+            break
+
+        if payload is None:
+            raise last_err or RuntimeError("未找到可用的 Gemini 模型。")
+
         candidates = payload.get("candidates") or []
         if not candidates:
             raise RuntimeError(f"Gemini 未返回内容: {payload}")
         parts = (candidates[0].get("content") or {}).get("parts") or []
-        full_text = "\n".join(p.get("text", "") for p in parts).strip()
+        full_text = "\n".join(
+            p.get("text", "") for p in parts if not p.get("thought") and p.get("text")
+        ).strip()
 
         summary = ""
         transcript = full_text
@@ -202,7 +220,7 @@ def transcribe_with_gemini(
 
         return TranscriptResult(
             provider="gemini",
-            model=model_name,
+            model=used_model,
             transcript=transcript,
             summary=summary,
         )

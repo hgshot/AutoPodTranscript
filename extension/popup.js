@@ -1,5 +1,6 @@
 const apiBaseInput = document.getElementById("apiBase");
 const accessTokenInput = document.getElementById("accessToken");
+const googleTokenInput = document.getElementById("googleToken");
 const podUrlInput = document.getElementById("podUrl");
 const providerSelect = document.getElementById("provider");
 const processBtn = document.getElementById("processBtn");
@@ -11,11 +12,38 @@ const openDriveBtn = document.getElementById("openDriveBtn");
 
 let lastDriveUrl = "";
 
+function setStatus(msg) {
+  statusEl.textContent = msg;
+}
+
+function showResult(result) {
+  const md = result.markdown || "";
+  markdownEl.value = md;
+  resultBox.style.display = md ? "block" : "none";
+  if (result.drive_url) {
+    lastDriveUrl = result.drive_url;
+    openDriveBtn.style.display = "block";
+  } else {
+    lastDriveUrl = "";
+    openDriveBtn.style.display = "none";
+  }
+}
+
 async function init() {
-  const saved = await chrome.storage.local.get(["apiBase", "accessToken", "provider"]);
+  const saved = await chrome.storage.local.get([
+    "apiBase",
+    "accessToken",
+    "googleToken",
+    "provider",
+    "lastResult",
+    "lastStatus",
+  ]);
   if (saved.apiBase) apiBaseInput.value = saved.apiBase;
   if (saved.accessToken) accessTokenInput.value = saved.accessToken;
+  if (saved.googleToken) googleTokenInput.value = saved.googleToken;
   if (saved.provider) providerSelect.value = saved.provider;
+  if (saved.lastResult) showResult(saved.lastResult);
+  if (saved.lastStatus) setStatus(saved.lastStatus);
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab && tab.url && /^https?:\/\//.test(tab.url)) {
@@ -23,38 +51,10 @@ async function init() {
   }
 }
 
-function setStatus(msg) {
-  statusEl.textContent = msg;
-}
-
-function authHeaders(token, json = false) {
-  const headers = { "X-API-Key": token };
-  if (json) headers["Content-Type"] = "application/json";
-  return headers;
-}
-
-async function pollJob(apiBase, token, jobId) {
-  for (let i = 0; i < 90; i++) {
-    await new Promise((r) => setTimeout(r, 2500));
-    const resp = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`, {
-      headers: authHeaders(token),
-    });
-    if (!resp.ok) throw new Error(`查询任务失败: HTTP ${resp.status}`);
-    const data = await resp.json();
-    if (data.status === "completed" && data.result) {
-      return data.result;
-    }
-    if (data.status === "failed") {
-      throw new Error(data.error || "云端处理失败");
-    }
-    setStatus(`处理中... (${data.status})`);
-  }
-  throw new Error("等待超时，请稍后再试。");
-}
-
 processBtn.addEventListener("click", async () => {
   const apiBase = apiBaseInput.value.trim().replace(/\/+$/, "");
   const accessToken = accessTokenInput.value.trim();
+  const googleToken = googleTokenInput.value.trim();
   const podUrl = podUrlInput.value.trim();
   const provider = providerSelect.value;
 
@@ -71,40 +71,59 @@ processBtn.addEventListener("click", async () => {
     return;
   }
 
-  await chrome.storage.local.set({ apiBase, accessToken, provider });
+  await chrome.storage.local.set({ apiBase, accessToken, googleToken, provider });
   processBtn.disabled = true;
   resultBox.style.display = "none";
   openDriveBtn.style.display = "none";
   lastDriveUrl = "";
-  setStatus("正在提交到云端解析...");
+  setStatus("正在云端解析并转录（请保持弹窗打开，约 30~120 秒）...");
+
+  const headers = {
+    "X-API-Key": accessToken,
+    "Content-Type": "application/json",
+  };
+  if (googleToken) {
+    headers["X-Google-Access-Token"] = googleToken;
+  }
 
   try {
+    // Use synchronous mode so Cloud Run allocates full CPU throughout audio upload & transcription
     const resp = await fetch(`${apiBase}/api/process`, {
       method: "POST",
-      headers: authHeaders(accessToken, true),
-      body: JSON.stringify({ url: podUrl, provider, async_mode: true }),
+      headers,
+      body: JSON.stringify({
+        url: podUrl,
+        provider,
+        async_mode: false,
+        save_to_drive: Boolean(googleToken),
+        as_google_doc: true,
+      }),
     });
+    const text = await resp.text();
+    let result = {};
+    try {
+      result = JSON.parse(text);
+    } catch {
+      throw new Error(`HTTP ${resp.status}: ${text.slice(0, 300)}`);
+    }
     if (!resp.ok) {
-      const errText = await resp.text();
-      throw new Error(`HTTP ${resp.status}: ${errText}`);
+      throw new Error(`HTTP ${resp.status}: ${result.detail || text.slice(0, 300)}`);
     }
-    const job = await resp.json();
-    let result = job;
-    if (job.job_id) {
-      setStatus("任务已入队，正在解析音频并转录...");
-      result = await pollJob(apiBase, accessToken, job.job_id);
-    }
-    markdownEl.value = result.markdown || "";
-    resultBox.style.display = "block";
+    showResult(result);
+    let msg = `✅ 完成！引擎: ${result.provider || "unknown"} (${result.model || ""})${result.cached ? " · 命中缓存" : ""}`;
     if (result.drive_url) {
-      lastDriveUrl = result.drive_url;
-      openDriveBtn.style.display = "block";
+      msg += "\n📄 已同步生成 Google Doc，可点击下方按钮打开。";
+    } else if (result.drive_error) {
+      msg += `\n⚠️ Google Doc 未写入：${result.drive_error}`;
+    } else if (!googleToken) {
+      msg += "\n💡 未填 Google Token，文稿已显示在下方，点击「复制 Markdown」即可使用。";
     }
-    setStatus(
-      `✅ 完成！引擎: ${result.provider || "unknown"}${result.cached ? "（命中缓存）" : ""}`
-    );
+    setStatus(msg);
+    await chrome.storage.local.set({ lastResult: result, lastStatus: msg });
   } catch (err) {
-    setStatus(`❌ ${err.message}`);
+    const errMsg = `❌ ${err.message}`;
+    setStatus(errMsg);
+    await chrome.storage.local.set({ lastStatus: errMsg });
   } finally {
     processBtn.disabled = false;
   }

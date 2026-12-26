@@ -5,7 +5,7 @@
   <title>AutoPodTranscript</title>
   <style>
     body {
-      width: 360px;
+      width: 380px;
       margin: 0;
       padding: 14px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
@@ -54,14 +54,20 @@
       color: #e6e8ec;
       margin-top: 6px;
     }
+    .hint {
+      font-size: 10.5px;
+      color: #7c828d;
+      margin-top: 4px;
+    }
     #status {
       margin-top: 10px;
       font-size: 12px;
       color: #9aa0aa;
       white-space: pre-wrap;
+      word-break: break-word;
     }
     #resultBox { display: none; margin-top: 10px; }
-    #markdown { height: 150px; font-family: ui-monospace, monospace; font-size: 11px; }
+    #markdown { height: 180px; font-family: ui-monospace, monospace; font-size: 11px; }
     .row { display: flex; gap: 6px; }
     .row button { margin-top: 6px; }
   </style>
@@ -75,6 +81,10 @@
   <label for="accessToken">访问口令 (X-API-Key，仅保存在本机)</label>
   <input id="accessToken" type="password" placeholder="粘贴你的 AUTOPOD_ACCESS_TOKEN" />
 
+  <label for="googleToken">Google OAuth Token（可选：填了自动存为 Google Doc）</label>
+  <input id="googleToken" type="password" placeholder="留空则在下方显示文稿供一键复制" />
+  <div class="hint">不填此项时不会写入 Google Docs，结果会直接显示在下面并保留至下次运行。</div>
+
   <label for="podUrl">当前播客链接（可手动粘贴小宇宙 / Apple / RSS）</label>
   <input id="podUrl" type="url" placeholder="https://www.xiaoyuzhoufm.com/episode/..." />
 
@@ -86,7 +96,7 @@
   </select>
 
   <button id="processBtn">一键解析并生成文稿</button>
-  <div id="status">就绪</div>
+  <div id="status">就绪（处理 1 小时播客约需 30~120 秒，请保持弹窗打开）</div>
 
   <div id="resultBox">
     <label for="markdown">结果 Markdown（可直接粘贴到 Gemini / 其他 Agent）</label>
