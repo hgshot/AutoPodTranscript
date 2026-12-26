@@ -62,6 +62,19 @@ class ProcessRequest(BaseModel):
     as_google_doc: bool = Field(default=True, description="True 时创建/更新 Google Doc")
     drive_folder_id: str | None = Field(default=None, description="可选 Google Drive 文件夹 ID")
     job_id: str | None = Field(default=None, description="可选客户端指定的 job_id（供同步请求同时轮询 Firestore 真实进度）")
+    google_access_token: str | None = Field(default=None, description="可选 Google Drive OAuth access_token")
+
+
+class SyncDocRequest(BaseModel):
+    google_access_token: str | None = None
+
+
+def _extract_google_token(request: Request, body_token: str | None = None) -> str:
+    return (
+        (body_token or "").strip()
+        or (request.headers.get("X-Drive-Token") or "").strip()
+        or (request.headers.get("X-Google-Access-Token") or "").strip()
+    )
 
 
 class UpdateEpisodeRequest(BaseModel):
@@ -270,7 +283,7 @@ def api_resolve(payload: ResolveRequest) -> dict[str, Any]:
 
 @app.post("/api/process", dependencies=[Depends(require_auth)])
 def api_process(payload: ProcessRequest, request: Request) -> Any:
-    drive_token = (request.headers.get("X-Google-Access-Token") or "").strip() or None
+    drive_token = _extract_google_token(request, payload.google_access_token) or None
     try:
         canonical = normalize_podcast_url(payload.url)
     except ValueError as exc:
@@ -482,8 +495,12 @@ def api_download_markdown(cache_key: str) -> Response:
 
 
 @app.post("/api/items/{cache_key}/sync-doc", dependencies=[Depends(require_auth)])
-def api_sync_google_doc(cache_key: str, request: Request) -> dict[str, Any]:
-    google_token = (request.headers.get("X-Google-Access-Token") or "").strip()
+def api_sync_google_doc(
+    cache_key: str,
+    request: Request,
+    payload: SyncDocRequest | None = None,
+) -> dict[str, Any]:
+    google_token = _extract_google_token(request, payload.google_access_token if payload else None)
     if not google_token:
         raise HTTPException(status_code=400, detail="请先在控制台点击授权 Google Drive。")
     rec = store.get_transcript(cache_key)
@@ -513,8 +530,12 @@ def api_sync_google_doc(cache_key: str, request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/items/{cache_key}/pull-doc", dependencies=[Depends(require_auth)])
-def api_pull_google_doc(cache_key: str, request: Request) -> dict[str, Any]:
-    google_token = (request.headers.get("X-Google-Access-Token") or "").strip()
+def api_pull_google_doc(
+    cache_key: str,
+    request: Request,
+    payload: SyncDocRequest | None = None,
+) -> dict[str, Any]:
+    google_token = _extract_google_token(request, payload.google_access_token if payload else None)
     if not google_token:
         raise HTTPException(status_code=400, detail="请先在控制台点击授权 Google Drive。")
     rec = store.get_metadata(cache_key)

@@ -620,7 +620,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (state.idToken) headers["Authorization"] = `Bearer ${state.idToken}`;
       if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
       if (opts.includeDrive && state.gdriveToken && Date.now() < state.gdriveExpiry) {
-        headers["X-Google-Access-Token"] = state.gdriveToken;
+        headers["X-Drive-Token"] = state.gdriveToken;
       }
       const resp = await fetch(path, { ...opts, headers });
       if (resp.status === 401 || resp.status === 403) {
@@ -700,7 +700,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         $("kpiCount").textContent = `${st.episode_count || 0} 集`;
         $("kpiDuration").textContent = `总时长 ${((st.total_duration_seconds || 0) / 3600).toFixed(1)}h · ${(st.total_chars || 0).toLocaleString()} 字`;
         $("kpiStorage").textContent = `${fmtBytes(st.estimated_bytes)} / 1 GiB`;
-        $("kpiSyncedDocs").textContent = `已同步 Google Doc：${st.synced_doc_count || 0} 集 · ${st.mode === "firestore" ? "Firestore 永久库" : "本地测试库"}`;
+        $("kpiSyncedDocs").textContent = `已同步 Doc：${st.synced_doc_count || 0} 集 · ${st.mode === "firestore" ? "Firestore" : "本地库"}`;
         $("kpiSecrets").textContent = `${(u.secrets || {}).active_count || 0} / ${(u.secrets || {}).free_tier_versions || 6}`;
         if (state.projectId) {
           $("billingLink").href = `https://console.cloud.google.com/billing/budgets?project=${encodeURIComponent(state.projectId)}`;
@@ -946,6 +946,17 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
 
     const splitCSV = (v) => v.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 
+    async function autoMirrorIfLinked() {
+      if (!state.currentEp?.doc_id) return false;
+      if (!state.gdriveToken || Date.now() >= state.gdriveExpiry) return false;
+      await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/sync-doc`, {
+        method: "POST",
+        includeDrive: true,
+        body: JSON.stringify({ google_access_token: state.gdriveToken }),
+      });
+      return true;
+    }
+
     $("saveMetaBtn").onclick = async () => {
       if (!state.currentEp) return;
       const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
@@ -960,7 +971,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         }),
       });
       state.currentEp = updated;
-      showBanner("✅ 元数据与摘要已保存至 Firestore。");
+      const mirrored = await autoMirrorIfLinked().catch(() => false);
+      showBanner(mirrored ? "✅ 已保存至 Firestore 并自动同步更新 Google Doc。" : "✅ 元数据与摘要已保存至 Firestore。");
     };
 
     $("saveTranscriptBtn").onclick = async () => {
@@ -976,7 +988,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       $("saveTranscriptBtn").classList.add("hidden");
       $("toggleEditBtn").textContent = "编辑正文";
       renderTranscriptRead();
-      showBanner("✅ 正文已分片保存至 Firestore（如有关联 Google Doc，可点击「更新 Google Doc」同步）。");
+      const mirrored = await autoMirrorIfLinked().catch(() => false);
+      showBanner(mirrored ? "✅ 正文已保存并自动同步更新 Google Doc。" : "✅ 正文已分片保存至 Firestore（如有关联 Google Doc，可点击「更新 Google Doc」同步）。");
     };
 
     $("detailSyncDocBtn").onclick = async () => {
@@ -990,6 +1003,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         const res = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/sync-doc`, {
           method: "POST",
           includeDrive: true,
+          body: JSON.stringify({ google_access_token: state.gdriveToken }),
         });
         state.currentEp.drive_url = res.url;
         state.currentEp.doc_id = res.doc_id;
@@ -999,6 +1013,11 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         showBanner(res.updated ? "✅ 已原地更新同一份 Google Doc（链接不变）。" : "✅ 已创建 Google Doc 并归档至 AutoPodTranscript 文件夹！");
         loadUsage();
       } catch (err) {
+        if (/401|Invalid Credentials|UNAUTHENTICATED/i.test(err.message)) {
+          state.gdriveToken = "";
+          state.gdriveExpiry = 0;
+          updateDriveAuthUI();
+        }
         showBanner(`同步 Google Doc 失败：${err.message}`, "error");
       } finally {
         $("detailSyncDocBtn").disabled = false;
@@ -1015,6 +1034,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/pull-doc`, {
           method: "POST",
           includeDrive: true,
+          body: JSON.stringify({ google_access_token: state.gdriveToken }),
         });
         state.currentEp = updated;
         $("transcriptEditView").value = updated.transcript || "";
@@ -1116,6 +1136,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
             async_mode: false,
             save_to_drive: hasDrive,
             as_google_doc: true,
+            google_access_token: hasDrive ? state.gdriveToken : null,
           }),
         });
         clearInterval(state.pollTimer);
