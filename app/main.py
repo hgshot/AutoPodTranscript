@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -47,6 +48,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 class ResolveRequest(BaseModel):
@@ -440,10 +442,12 @@ def api_list_items(
 
 
 @app.get("/api/items/{cache_key}", dependencies=[Depends(require_auth)])
-def api_get_item(cache_key: str) -> dict[str, Any]:
+def api_get_item(cache_key: str, include_markdown: bool = True) -> dict[str, Any]:
     rec = store.get_transcript(cache_key)
     if not rec:
         raise HTTPException(status_code=404, detail="Episode not found")
+    if not include_markdown:
+        return rec
     return enrich_with_markdown(rec) or rec
 
 

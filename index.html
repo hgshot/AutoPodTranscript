@@ -557,8 +557,13 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       gdriveExpiry: 0,
       categories: [],
       customTopics: [],
+      allItems: [],
       items: [],
       facets: {},
+      epCache: new Map(),
+      inFlightEp: new Map(),
+      loadedOnce: false,
+      listDirty: false,
       activeDim: "time",
       activeFilter: "",
       searchQuery: "",
@@ -607,7 +612,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       $("consoleTab").classList.toggle("hidden", !isConsole);
       $("tabAboutBtn").classList.toggle("active", !isConsole);
       $("tabConsoleBtn").classList.toggle("active", isConsole);
-      if (isConsole && state.user) {
+      if (isConsole && state.user && !state.loadedOnce) {
         loadAll();
       }
     }
@@ -708,6 +713,12 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       `;
       $("logoutBtn").onclick = async () => {
         clearDriveToken();
+        state.epCache.clear();
+        state.inFlightEp.clear();
+        state.allItems = [];
+        state.items = [];
+        state.loadedOnce = false;
+        state.listDirty = false;
         updateDriveAuthUI();
         await signOut(state.auth);
         showBanner("");
@@ -775,6 +786,35 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       }
     }
 
+    function applyLocalFilters() {
+      const q = (state.searchQuery || "").trim().toLowerCase();
+      const dim = state.activeDim;
+      const val = state.activeFilter;
+      state.items = state.allItems.filter((item) => {
+        if (val) {
+          if (dim === "time" && item.month !== val) return false;
+          if (dim === "podcast" && (item.podcast_title || "未知节目") !== val) return false;
+          if (dim === "category" && (item.category || "其他") !== val) return false;
+          if (dim === "host") {
+            const people = [...(item.hosts || []), ...(item.guests || [])];
+            if (!people.includes(val)) return false;
+          }
+          if (dim === "topic" && !(item.all_topics || []).includes(val)) return false;
+        }
+        if (q) {
+          const hay = [
+            item.title, item.podcast_title, item.category, item.summary,
+            ...(item.hosts || []), ...(item.guests || []), ...(item.all_topics || []),
+          ].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      renderCustomTopics();
+      renderFacetChips();
+      renderEpisodes();
+    }
+
     function renderCustomTopics() {
       const box = $("customTopicChips");
       if (!state.customTopics.length) {
@@ -793,7 +833,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
           state.activeDim = "topic";
           state.activeFilter = el.dataset.topic;
           syncDimButtons();
-          loadItems();
+          applyLocalFilters();
         };
       });
       box.querySelectorAll("[data-del]").forEach((btn) => {
@@ -823,16 +863,41 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       };
       const list = map[state.activeDim] || [];
       const box = $("facetChips");
-      const allChip = `<span class="chip ${state.activeFilter === "" ? "active" : ""}" data-val="">全部 (${state.items.length})</span>`;
+      const allChip = `<span class="chip ${state.activeFilter === "" ? "active" : ""}" data-val="">全部 (${state.allItems.length})</span>`;
       box.innerHTML = allChip + list.map(([name, cnt]) =>
         `<span class="chip ${state.activeFilter === name ? "active" : ""}" data-val="${escapeHtml(name)}">${escapeHtml(name)} (${cnt})</span>`
       ).join("");
       box.querySelectorAll(".chip").forEach((c) => {
         c.onclick = () => {
           state.activeFilter = c.dataset.val;
-          loadItems();
+          applyLocalFilters();
         };
       });
+    }
+
+    function fetchEpisode(cacheKey, forceRefresh = false) {
+      if (!forceRefresh && state.epCache.has(cacheKey)) {
+        return Promise.resolve(state.epCache.get(cacheKey));
+      }
+      if (!forceRefresh && state.inFlightEp.has(cacheKey)) {
+        return state.inFlightEp.get(cacheKey);
+      }
+      const promise = apiFetch(`/api/items/${encodeURIComponent(cacheKey)}?include_markdown=0`)
+        .then((ep) => {
+          state.epCache.set(cacheKey, ep);
+          if (state.epCache.size > 30) {
+            const oldestKey = state.epCache.keys().next().value;
+            state.epCache.delete(oldestKey);
+          }
+          state.inFlightEp.delete(cacheKey);
+          return ep;
+        })
+        .catch((err) => {
+          state.inFlightEp.delete(cacheKey);
+          throw err;
+        });
+      state.inFlightEp.set(cacheKey, promise);
+      return promise;
     }
 
     function renderEpisodes() {
@@ -850,7 +915,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         for (const t of (ep.all_topics || []).slice(0, 4)) tags.push(`<span class="tag">${escapeHtml(t)}</span>`);
         const hostsText = [...(ep.hosts || []), ...(ep.guests || [])].slice(0, 3).join("、");
         return `
-          <article class="ep-card">
+          <article class="ep-card" data-prefetch="${escapeHtml(ep.cache_key)}">
             <div>
               <div class="ep-top">
                 <span class="show-pill">${escapeHtml(ep.podcast_title || "未知节目")}</span>
@@ -873,28 +938,27 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         `;
       }).join("");
 
+      grid.querySelectorAll("[data-prefetch]").forEach((card) => {
+        const key = card.dataset.prefetch;
+        const warm = () => { if (!state.epCache.has(key)) fetchEpisode(key).catch(() => {}); };
+        card.addEventListener("mouseenter", warm, { passive: true, once: true });
+        card.addEventListener("touchstart", warm, { passive: true, once: true });
+      });
       grid.querySelectorAll("[data-open]").forEach((el) => {
         el.onclick = () => openDetail(el.dataset.open);
       });
       grid.querySelectorAll("[data-dl]").forEach((el) => {
-        el.onclick = () => downloadMd(el.dataset.dl);
+        el.onclick = () => downloadMd(el.dataset.dl, el);
       });
     }
 
     async function loadItems() {
-      const qs = new URLSearchParams({ limit: "200" });
-      if (state.searchQuery) qs.set("q", state.searchQuery);
-      if (state.activeFilter) {
-        const keyMap = { time: "month", podcast: "podcast", host: "host", category: "category", topic: "topic" };
-        qs.set(keyMap[state.activeDim] || "q", state.activeFilter);
-      }
-      const data = await apiFetch(`/api/items?${qs.toString()}`);
-      state.items = data.items || [];
+      const data = await apiFetch("/api/items?limit=200");
+      state.allItems = data.items || [];
       state.facets = data.facets || {};
       state.customTopics = data.custom_topics || [];
-      renderCustomTopics();
-      renderFacetChips();
-      renderEpisodes();
+      state.listDirty = false;
+      applyLocalFilters();
     }
 
     async function loadAll() {
@@ -903,24 +967,61 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         $("loginGate").classList.add("hidden");
         $("dashboardRoot").classList.remove("hidden");
         updateDriveAuthUI();
+        state.loadedOnce = true;
         await Promise.all([loadItems(), loadUsage()]);
       } catch (err) {
+        state.loadedOnce = false;
         $("loginGate").classList.remove("hidden");
         $("dashboardRoot").classList.add("hidden");
         showBanner(err.message, "error");
       }
     }
 
-    async function downloadMd(cacheKey) {
-      const resp = await apiFetch(`/api/items/${encodeURIComponent(cacheKey)}/md`, { raw: true });
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const item = state.items.find((x) => x.cache_key === cacheKey) || state.currentEp;
-      a.download = `${(item?.title || cacheKey).replace(/[\\/*?:"<>|]/g, "_").slice(0, 60)}.md`;
-      a.click();
-      URL.revokeObjectURL(url);
+    async function downloadMd(cacheKey, btnEl = null) {
+      const orig = btnEl ? btnEl.textContent : "";
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "下载中..."; }
+      try {
+        const resp = await apiFetch(`/api/items/${encodeURIComponent(cacheKey)}/md`, { raw: true });
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const item = state.allItems.find((x) => x.cache_key === cacheKey) || state.currentEp;
+        a.download = `${(item?.title || cacheKey).replace(/[\\/*?:"<>|]/g, "_").slice(0, 60)}.md`;
+        a.click();
+        URL.revokeObjectURL(url);
+        if (btnEl) {
+          btnEl.textContent = "已下载 ✓";
+          setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 1200);
+        }
+      } catch (err) {
+        showBanner(`下载失败：${err.message}`, "error");
+        if (btnEl) { btnEl.textContent = orig; btnEl.disabled = false; }
+      }
+    }
+
+    function buildMarkdownClient(ep) {
+      if (ep.markdown) return ep.markdown;
+      const lines = [
+        `# ${ep.title || "Untitled Episode"}`,
+        "",
+        `- **播客**: ${ep.podcast_title || "未知"}`,
+        `- **平台**: ${ep.platform || "unknown"}`,
+        `- **分类**: ${ep.category || "其他"}`,
+      ];
+      if ((ep.hosts || []).length) lines.push(`- **主播**: ${ep.hosts.join(", ")}`);
+      if ((ep.guests || []).length) lines.push(`- **嘉宾**: ${ep.guests.join(", ")}`);
+      const topics = [...new Set([...(ep.custom_topics || []), ...(ep.manual_topics || [])])];
+      if (topics.length) lines.push(`- **主题标签**: ${topics.join(", ")}`);
+      if (ep.source_url) lines.push(`- **原链接**: ${ep.source_url}`);
+      if (ep.published_at) lines.push(`- **发布时间**: ${ep.published_at}`);
+      if (ep.duration_seconds) lines.push(`- **时长**: ${fmtDuration(ep.duration_seconds)}`);
+      if (ep.provider) lines.push(`- **转录引擎**: ${ep.provider} (${ep.model || ""})`);
+      lines.push("");
+      if (ep.summary) { lines.push(ep.summary.trim(), ""); }
+      if (ep.shownotes) { lines.push("## Shownotes", "", ep.shownotes.trim().slice(0, 4000), ""); }
+      lines.push("## 逐字稿", "", (ep.transcript || "").trim());
+      return lines.join("\n").trim() + "\n";
     }
 
     // --- Detail Workbench ---
@@ -936,14 +1037,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       $("transcriptReadView").innerHTML = escaped.replace(re, (m) => `<mark>${m}</mark>`);
     }
 
-    async function openDetail(cacheKey) {
-      showBanner("");
-      const ep = await apiFetch(`/api/items/${encodeURIComponent(cacheKey)}`);
+    function applyEpisodeToDetail(ep, isPartial = false) {
       state.currentEp = ep;
-      state.editingTranscript = false;
-      $("listView").classList.add("hidden");
-      $("detailView").classList.remove("hidden");
-
       $("detailTitleInput").value = ep.title || "";
       $("detailMeta").innerHTML = `
         <span>播客：${escapeHtml(ep.podcast_title || "未知")}</span>
@@ -953,20 +1048,22 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         ${ep.source_url ? `<a href="${escapeHtml(ep.source_url)}" target="_blank" rel="noopener">原链接 ↗</a>` : ""}
       `;
       const catSel = $("detailCategorySelect");
-      catSel.innerHTML = state.categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if (!catSel.options.length) {
+        catSel.innerHTML = state.categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      }
       catSel.value = ep.category || "其他";
       $("detailHostsInput").value = (ep.hosts || []).join(", ");
       $("detailGuestsInput").value = (ep.guests || []).join(", ");
       $("detailManualTopicsInput").value = (ep.manual_topics || []).join(", ");
       $("detailSummaryInput").value = ep.summary || "";
-      $("detailShownotes").textContent = ep.shownotes || "（无 Shownotes）";
-      $("transcriptEditView").value = ep.transcript || "";
-      $("transcriptReadView").classList.remove("hidden");
-      $("transcriptEditView").classList.add("hidden");
-      $("saveTranscriptBtn").classList.add("hidden");
-      $("toggleEditBtn").textContent = "编辑正文";
-      renderTranscriptRead();
-
+      $("detailShownotes").textContent = ep.shownotes || (isPartial ? "正在加载 Shownotes..." : "（无 Shownotes）");
+      if (isPartial) {
+        $("transcriptReadView").textContent = "⏳ 正在加载逐字稿正文...";
+        $("transcriptEditView").value = "";
+      } else {
+        $("transcriptEditView").value = ep.transcript || "";
+        renderTranscriptRead();
+      }
       if (ep.drive_url) {
         $("detailOpenDocLink").href = ep.drive_url;
         $("detailOpenDocLink").classList.remove("hidden");
@@ -987,10 +1084,47 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       }
     }
 
+    let _detailReqId = 0;
+    async function openDetail(cacheKey) {
+      showBanner("");
+      const reqId = ++_detailReqId;
+      state.editingTranscript = false;
+      $("transcriptReadView").classList.remove("hidden");
+      $("transcriptEditView").classList.add("hidden");
+      $("saveTranscriptBtn").classList.add("hidden");
+      $("toggleEditBtn").textContent = "编辑正文";
+      $("transcriptSearchInput").value = "";
+
+      // Switch immediately (0 ms perceived latency!) using cached full doc or list metadata
+      $("listView").classList.add("hidden");
+      $("detailView").classList.remove("hidden");
+      window.scrollTo({ top: 0 });
+
+      const cached = state.epCache.get(cacheKey);
+      if (cached) {
+        applyEpisodeToDetail(cached, false);
+        return;
+      }
+      const meta = state.allItems.find((x) => x.cache_key === cacheKey);
+      if (meta) applyEpisodeToDetail(meta, true);
+      else $("transcriptReadView").textContent = "⏳ 正在加载逐字稿正文...";
+
+      try {
+        const ep = await fetchEpisode(cacheKey);
+        if (reqId !== _detailReqId) return;
+        applyEpisodeToDetail(ep, false);
+      } catch (err) {
+        if (reqId !== _detailReqId) return;
+        $("transcriptReadView").textContent = `加载失败：${err.message}`;
+        showBanner(`加载详情失败：${err.message}`, "error");
+      }
+    }
+
     $("backToListBtn").onclick = () => {
+      _detailReqId++;
       $("detailView").classList.add("hidden");
       $("listView").classList.remove("hidden");
-      loadItems();
+      if (state.listDirty) loadItems();
     };
     $("transcriptSearchInput").oninput = renderTranscriptRead;
     $("toggleEditBtn").onclick = () => {
@@ -1016,37 +1150,55 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
 
     $("saveMetaBtn").onclick = async () => {
       if (!state.currentEp) return;
-      const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          title: $("detailTitleInput").value.trim(),
-          summary: $("detailSummaryInput").value,
-          category: $("detailCategorySelect").value,
-          hosts: splitCSV($("detailHostsInput").value),
-          guests: splitCSV($("detailGuestsInput").value),
-          manual_topics: splitCSV($("detailManualTopicsInput").value),
-        }),
-      });
-      state.currentEp = updated;
-      const mirrored = await autoMirrorIfLinked().catch(() => false);
-      showBanner(mirrored ? "✅ 已保存至 Firestore 并自动同步更新 Google Doc。" : "✅ 元数据与摘要已保存至 Firestore。");
+      const btn = $("saveMetaBtn");
+      const orig = btn.textContent;
+      btn.disabled = true; btn.textContent = "保存中...";
+      try {
+        const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            title: $("detailTitleInput").value.trim(),
+            summary: $("detailSummaryInput").value,
+            category: $("detailCategorySelect").value,
+            hosts: splitCSV($("detailHostsInput").value),
+            guests: splitCSV($("detailGuestsInput").value),
+            manual_topics: splitCSV($("detailManualTopicsInput").value),
+          }),
+        });
+        state.currentEp = updated;
+        state.epCache.set(updated.cache_key, updated);
+        state.listDirty = true;
+        const mirrored = await autoMirrorIfLinked().catch(() => false);
+        showBanner(mirrored ? "✅ 已保存至 Firestore 并自动同步更新 Google Doc。" : "✅ 元数据与摘要已保存至 Firestore。");
+      } finally {
+        btn.disabled = false; btn.textContent = orig;
+      }
     };
 
     $("saveTranscriptBtn").onclick = async () => {
       if (!state.currentEp) return;
-      const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
-        method: "PUT",
-        body: JSON.stringify({ transcript: $("transcriptEditView").value }),
-      });
-      state.currentEp = updated;
-      state.editingTranscript = false;
-      $("transcriptReadView").classList.remove("hidden");
-      $("transcriptEditView").classList.add("hidden");
-      $("saveTranscriptBtn").classList.add("hidden");
-      $("toggleEditBtn").textContent = "编辑正文";
-      renderTranscriptRead();
-      const mirrored = await autoMirrorIfLinked().catch(() => false);
-      showBanner(mirrored ? "✅ 正文已保存并自动同步更新 Google Doc。" : "✅ 正文已分片保存至 Firestore（如有关联 Google Doc，可点击「更新 Google Doc」同步）。");
+      const btn = $("saveTranscriptBtn");
+      const orig = btn.textContent;
+      btn.disabled = true; btn.textContent = "保存中...";
+      try {
+        const updated = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, {
+          method: "PUT",
+          body: JSON.stringify({ transcript: $("transcriptEditView").value }),
+        });
+        state.currentEp = updated;
+        state.epCache.set(updated.cache_key, updated);
+        state.listDirty = true;
+        state.editingTranscript = false;
+        $("transcriptReadView").classList.remove("hidden");
+        $("transcriptEditView").classList.add("hidden");
+        $("saveTranscriptBtn").classList.add("hidden");
+        $("toggleEditBtn").textContent = "编辑正文";
+        renderTranscriptRead();
+        const mirrored = await autoMirrorIfLinked().catch(() => false);
+        showBanner(mirrored ? "✅ 正文已保存并自动同步更新 Google Doc。" : "✅ 正文已分片保存至 Firestore（如有关联 Google Doc，可点击「更新 Google Doc」同步）。");
+      } finally {
+        btn.disabled = false; btn.textContent = orig;
+      }
     };
 
     $("detailSyncDocBtn").onclick = async () => {
@@ -1064,6 +1216,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         });
         state.currentEp.drive_url = res.url;
         state.currentEp.doc_id = res.doc_id;
+        state.epCache.set(state.currentEp.cache_key, state.currentEp);
+        state.listDirty = true;
         $("detailOpenDocLink").href = res.url;
         $("detailOpenDocLink").classList.remove("hidden");
         $("detailSyncDocBtn").textContent = "更新 Google Doc";
@@ -1094,6 +1248,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
           body: JSON.stringify({ google_access_token: state.gdriveToken }),
         });
         state.currentEp = updated;
+        state.epCache.set(updated.cache_key, updated);
+        state.listDirty = true;
         $("transcriptEditView").value = updated.transcript || "";
         renderTranscriptRead();
         showBanner("✅ 已从 Google Doc 拉回最新正文并更新 Firestore。");
@@ -1106,6 +1262,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (!state.currentEp) return;
       const res = await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/share`, { method: "POST" });
       state.currentEp.share_token = res.share_token;
+      state.epCache.set(state.currentEp.cache_key, state.currentEp);
       $("shareUrlLink").href = res.share_url;
       $("shareUrlLink").textContent = res.share_url;
       $("shareUrlBox").classList.remove("hidden");
@@ -1120,14 +1277,15 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       if (!state.currentEp) return;
       await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}/share`, { method: "DELETE" });
       state.currentEp.share_token = "";
+      state.epCache.set(state.currentEp.cache_key, state.currentEp);
       $("shareUrlBox").classList.add("hidden");
       $("detailRevokeShareBtn").classList.add("hidden");
       showBanner("✅ 已撤销该单集的分享链接。");
     };
-    $("detailDownloadBtn").onclick = () => state.currentEp && downloadMd(state.currentEp.cache_key);
+    $("detailDownloadBtn").onclick = () => state.currentEp && downloadMd(state.currentEp.cache_key, $("detailDownloadBtn"));
     $("detailCopyBtn").onclick = async () => {
       if (!state.currentEp) return;
-      await navigator.clipboard.writeText(state.currentEp.markdown || state.currentEp.transcript || "");
+      await navigator.clipboard.writeText(buildMarkdownClient(state.currentEp));
       showBanner("✅ 已复制完整 Markdown。");
     };
 
@@ -1138,7 +1296,9 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       $("confirmModal").classList.remove("hidden");
       $("modalConfirmBtn").onclick = async () => {
         $("confirmModal").classList.add("hidden");
-        await apiFetch(`/api/items/${encodeURIComponent(state.currentEp.cache_key)}`, { method: "DELETE" });
+        const key = state.currentEp.cache_key;
+        await apiFetch(`/api/items/${encodeURIComponent(key)}`, { method: "DELETE" });
+        state.epCache.delete(key);
         state.currentEp = null;
         $("detailView").classList.add("hidden");
         $("listView").classList.remove("hidden");
@@ -1199,6 +1359,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         clearInterval(state.pollTimer);
         setStepper("completed", 100, res.cached ? "命中云端缓存，已就绪！" : "转录、分类并入库完成！");
         $("podInput").value = "";
+        state.epCache.set(res.cache_key, res);
         await Promise.all([loadItems(), loadUsage()]);
         showBanner(res.drive_url ? "✅ 已完成并自动同步至 Google Doc（播客文字稿/<节目名称>/）！" : "✅ 已永久存入云端工作台！可在详情页一键同步 Google Doc。");
         openDetail(res.cache_key);
@@ -1231,6 +1392,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
       $("regroupBtn").disabled = true;
       try {
         const res = await apiFetch("/api/topics/regroup", { method: "POST", body: JSON.stringify({ custom_topics: state.customTopics }) });
+        state.epCache.clear();
         await loadItems();
         showBanner(`✨ 已用 AI 批量归拢 ${res.updated} 期单集到你的自定义主题词下！`);
       } catch (err) {
@@ -1245,14 +1407,17 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         state.activeDim = btn.dataset.dim;
         state.activeFilter = "";
         syncDimButtons();
-        loadItems();
+        applyLocalFilters();
       };
     });
     $("searchInput").oninput = () => {
       state.searchQuery = $("searchInput").value.trim();
-      loadItems();
+      applyLocalFilters();
     };
-    $("refreshBtn").onclick = () => Promise.all([loadItems(), loadUsage()]);
+    $("refreshBtn").onclick = () => {
+      state.epCache.clear();
+      return Promise.all([loadItems(), loadUsage()]);
+    };
 
     // --- Bootstrap ---
     async function boot() {
@@ -1275,6 +1440,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
           switchMainTab("console");
         } else {
           clearDriveToken();
+          state.epCache.clear();
+          state.loadedOnce = false;
           updateDriveAuthUI();
           $("loginGate").classList.remove("hidden");
           $("dashboardRoot").classList.add("hidden");

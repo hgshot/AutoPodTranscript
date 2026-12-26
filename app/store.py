@@ -15,9 +15,12 @@ import secrets
 import tempfile
 import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from app.auth import get_firebase_web_config
 from app.resolver import normalize_podcast_url
@@ -26,6 +29,10 @@ CHUNK_MAX_BYTES = 180_000
 METADATA_TOKEN_URL = (
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 )
+_META_LIST_TTL = 120.0
+_TRANSCRIPT_CACHE_TTL = 600.0
+_TRANSCRIPT_CACHE_MAX = 25
+_TOPICS_CACHE_TTL = 120.0
 
 
 def normalize_cache_key(url: str) -> str:
@@ -112,6 +119,7 @@ class MetadataTokenProvider:
         self._token = ""
         self._expiry = 0.0
         self._lock = threading.Lock()
+        self._session = requests.Session()
 
     def get_token(self) -> str:
         override = (os.getenv("GCP_ACCESS_TOKEN") or "").strip()
@@ -120,7 +128,7 @@ class MetadataTokenProvider:
         with self._lock:
             if self._token and time.time() < self._expiry - 60:
                 return self._token
-            resp = requests.get(
+            resp = self._session.get(
                 METADATA_TOKEN_URL,
                 headers={"Metadata-Flavor": "Google"},
                 timeout=3,
@@ -137,7 +145,13 @@ class PodcastStore:
 
     def __init__(self, local_path: str | None = None, force_local: bool = False) -> None:
         self._lock = threading.Lock()
+        self._cache_lock = threading.Lock()
         self._token_provider = MetadataTokenProvider()
+        self._session = requests.Session()
+        self._session.mount("https://", HTTPAdapter(pool_connections=10, pool_maxsize=20))
+        self._meta_list_cache: tuple[list[dict[str, Any]], float] | None = None
+        self._transcript_cache: OrderedDict[str, tuple[dict[str, Any], float]] = OrderedDict()
+        self._topics_cache: tuple[list[str], float] | None = None
 
         fb = get_firebase_web_config()
         self.project_id = (os.getenv("GCP_PROJECT_ID") or fb.get("projectId") or "").strip()
@@ -218,14 +232,14 @@ class PodcastStore:
     # --- Low-level Firestore helpers ---
 
     def _fs_get_doc(self, path: str) -> dict[str, Any] | None:
-        resp = requests.get(f"{self._fs_base}/{path}", headers=self._fs_headers(), timeout=15)
+        resp = self._session.get(f"{self._fs_base}/{path}", headers=self._fs_headers(), timeout=15)
         if resp.status_code == 404:
             return None
         resp.raise_for_status()
         return _from_fs_doc(resp.json())
 
     def _fs_put_doc(self, path: str, data: dict[str, Any]) -> None:
-        resp = requests.patch(
+        resp = self._session.patch(
             f"{self._fs_base}/{path}",
             headers=self._fs_headers(),
             json=_to_fs_fields(data),
@@ -234,7 +248,7 @@ class PodcastStore:
         resp.raise_for_status()
 
     def _fs_delete_doc(self, path: str) -> None:
-        resp = requests.delete(f"{self._fs_base}/{path}", headers=self._fs_headers(), timeout=15)
+        resp = self._session.delete(f"{self._fs_base}/{path}", headers=self._fs_headers(), timeout=15)
         if resp.status_code not in (200, 204, 404):
             resp.raise_for_status()
 
@@ -245,7 +259,7 @@ class PodcastStore:
             params: dict[str, Any] = {"pageSize": min(page_size, 300)}
             if page_token:
                 params["pageToken"] = page_token
-            resp = requests.get(
+            resp = self._session.get(
                 f"{self._fs_base}/{collection}",
                 headers=self._fs_headers(),
                 params=params,
@@ -355,11 +369,34 @@ class PodcastStore:
         out = dict(meta)
         if transcript is not None:
             out["transcript"] = transcript
+
+        with self._cache_lock:
+            self._meta_list_cache = None
+            if transcript is not None:
+                self._transcript_cache[key] = (dict(out), time.time() + _TRANSCRIPT_CACHE_TTL)
+                self._transcript_cache.move_to_end(key)
+                while len(self._transcript_cache) > _TRANSCRIPT_CACHE_MAX:
+                    self._transcript_cache.popitem(last=False)
+            elif key in self._transcript_cache:
+                prev_doc, _ = self._transcript_cache[key]
+                merged = dict(meta)
+                merged["transcript"] = prev_doc.get("transcript", "")
+                self._transcript_cache[key] = (merged, time.time() + _TRANSCRIPT_CACHE_TTL)
+                self._transcript_cache.move_to_end(key)
         return out
 
     def get_metadata(self, key_or_url: str) -> dict[str, Any] | None:
         key = key_or_url if (len(key_or_url) == 24 and "://" not in key_or_url) else normalize_cache_key(key_or_url)
         if self.use_firestore:
+            now = time.time()
+            with self._cache_lock:
+                hit = self._transcript_cache.get(key)
+                if hit and now < hit[1]:
+                    return {k: v for k, v in hit[0].items() if k != "transcript"}
+                if self._meta_list_cache and now < self._meta_list_cache[1]:
+                    for row in self._meta_list_cache[0]:
+                        if row.get("cache_key") == key:
+                            return dict(row)
             return self._fs_get_doc(f"episodes/{key}")
         with self._lock:
             row = self._state["episodes"].get(key)
@@ -367,16 +404,37 @@ class PodcastStore:
 
     def get_transcript(self, key_or_url: str) -> dict[str, Any] | None:
         key = key_or_url if (len(key_or_url) == 24 and "://" not in key_or_url) else normalize_cache_key(key_or_url)
+        if self.use_firestore:
+            now = time.time()
+            with self._cache_lock:
+                hit = self._transcript_cache.get(key)
+                if hit and now < hit[1]:
+                    self._transcript_cache.move_to_end(key)
+                    return dict(hit[0])
+            # Fetch metadata and chunks in parallel to cut cross-region latency in half
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_meta = pool.submit(self._fs_get_doc, f"episodes/{key}")
+                f_chunks = pool.submit(self._fs_list_docs, f"episodes/{key}/chunks")
+                meta = f_meta.result()
+                if not meta:
+                    return None
+                chunk_docs = f_chunks.result()
+            chunk_docs.sort(key=lambda pair: int(pair[1].get("index", 0)))
+            transcript = "".join(pair[1].get("text", "") for pair in chunk_docs)
+            out = dict(meta)
+            out["transcript"] = transcript
+            with self._cache_lock:
+                self._transcript_cache[key] = (dict(out), time.time() + _TRANSCRIPT_CACHE_TTL)
+                self._transcript_cache.move_to_end(key)
+                while len(self._transcript_cache) > _TRANSCRIPT_CACHE_MAX:
+                    self._transcript_cache.popitem(last=False)
+            return out
+
         meta = self.get_metadata(key)
         if not meta:
             return None
-        if self.use_firestore:
-            chunk_docs = self._fs_list_docs(f"episodes/{key}/chunks")
-            chunk_docs.sort(key=lambda pair: int(pair[1].get("index", 0)))
-            transcript = "".join(pair[1].get("text", "") for pair in chunk_docs)
-        else:
-            with self._lock:
-                transcript = "".join(self._state["chunks"].get(key) or [])
+        with self._lock:
+            transcript = "".join(self._state["chunks"].get(key) or [])
         out = dict(meta)
         out["transcript"] = transcript
         return out
@@ -384,10 +442,17 @@ class PodcastStore:
     def list_transcripts(self, limit: int = 100) -> list[dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 500))
         if self.use_firestore:
+            now = time.time()
+            with self._cache_lock:
+                if self._meta_list_cache and now < self._meta_list_cache[1]:
+                    return [dict(r) for r in self._meta_list_cache[0][:safe_limit]]
             rows = [doc for _, doc in self._fs_list_docs("episodes", page_size=200)]
-        else:
-            with self._lock:
-                rows = [dict(r) for r in self._state["episodes"].values()]
+            rows.sort(key=lambda r: float(r.get("updated_at") or 0), reverse=True)
+            with self._cache_lock:
+                self._meta_list_cache = ([dict(r) for r in rows], now + _META_LIST_TTL)
+            return rows[:safe_limit]
+        with self._lock:
+            rows = [dict(r) for r in self._state["episodes"].values()]
         rows.sort(key=lambda r: float(r.get("updated_at") or 0), reverse=True)
         return rows[:safe_limit]
 
@@ -405,6 +470,9 @@ class PodcastStore:
                 self._state["episodes"].pop(key, None)
                 self._state["chunks"].pop(key, None)
                 self._persist_local()
+        with self._cache_lock:
+            self._meta_list_cache = None
+            self._transcript_cache.pop(key, None)
         return True
 
     def create_or_get_share_token(self, key: str) -> dict[str, Any] | None:
@@ -436,8 +504,15 @@ class PodcastStore:
 
     def get_custom_topics(self) -> list[str]:
         if self.use_firestore:
+            now = time.time()
+            with self._cache_lock:
+                if self._topics_cache and now < self._topics_cache[1]:
+                    return list(self._topics_cache[0])
             doc = self._fs_get_doc("settings/taxonomy")
-            return list((doc or {}).get("custom_topics") or [])
+            topics = list((doc or {}).get("custom_topics") or [])
+            with self._cache_lock:
+                self._topics_cache = (list(topics), now + _TOPICS_CACHE_TTL)
+            return topics
         with self._lock:
             return list(self._state["settings"].get("custom_topics") or [])
 
@@ -453,6 +528,8 @@ class PodcastStore:
         payload = {"custom_topics": clean, "updated_at": time.time()}
         if self.use_firestore:
             self._fs_put_doc("settings/taxonomy", payload)
+            with self._cache_lock:
+                self._topics_cache = (list(clean), time.time() + _TOPICS_CACHE_TTL)
         else:
             with self._lock:
                 self._state["settings"] = payload

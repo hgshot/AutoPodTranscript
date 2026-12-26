@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AutoPodTranscript Helper",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "智能识别小宇宙 / Apple Podcasts / RSS 播客链接，实时分步进度、桌面通知、云端历史记录与 Markdown 下载。",
   "permissions": ["activeTab", "storage", "notifications", "alarms"],
   "host_permissions": ["https://*/*", "http://*/*"],

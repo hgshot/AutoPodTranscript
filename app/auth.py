@@ -10,14 +10,18 @@ Supports two strict, fail-closed auth paths:
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import requests
 from fastapi import HTTPException, Request
+from requests.adapters import HTTPAdapter
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FIREBASE_CONFIG_PATH = BASE_DIR / "firebase-applet-config.json"
@@ -26,6 +30,12 @@ FIREBASE_CONFIG_PATH = BASE_DIR / "firebase-applet-config.json"
 HARDCODED_ALLOWED_EMAILS = frozenset({"hgshot@gmail.com"})
 
 _cached_fb_config: dict[str, Any] | None = None
+_auth_session = requests.Session()
+_auth_session.mount("https://", HTTPAdapter(pool_connections=10, pool_maxsize=20))
+_token_cache_lock = threading.Lock()
+_token_cache: dict[str, tuple[dict[str, Any], float]] = {}
+_TOKEN_CACHE_TTL = 300.0
+_TOKEN_CACHE_MAX = 128
 
 
 def get_firebase_web_config() -> dict[str, Any]:
@@ -69,13 +79,19 @@ def _extract_tokens(req: Request) -> tuple[str, str]:
 
 
 def verify_firebase_id_token(id_token: str) -> dict[str, Any] | None:
-    """Verify a Firebase ID Token via Identity Toolkit accounts:lookup."""
+    """Verify a Firebase ID Token via Identity Toolkit accounts:lookup (cached 5 min)."""
     fb = get_firebase_web_config()
     web_api_key = (fb.get("apiKey") or "").strip()
     if not web_api_key or not id_token or id_token.count(".") != 2:
         return None
+    cache_key = hashlib.sha256(id_token.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _token_cache_lock:
+        hit = _token_cache.get(cache_key)
+        if hit and now < hit[1]:
+            return dict(hit[0])
     try:
-        resp = requests.post(
+        resp = _auth_session.post(
             f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={web_api_key}",
             json={"idToken": id_token},
             timeout=10,
@@ -86,13 +102,22 @@ def verify_firebase_id_token(id_token: str) -> dict[str, Any] | None:
         if not users:
             return None
         user = users[0]
-        return {
+        parsed = {
             "uid": user.get("localId", ""),
             "email": (user.get("email") or "").strip().lower(),
             "email_verified": bool(user.get("emailVerified")),
             "display_name": user.get("displayName", ""),
             "photo_url": user.get("photoUrl", ""),
         }
+        with _token_cache_lock:
+            if len(_token_cache) >= _TOKEN_CACHE_MAX:
+                expired = [k for k, (_, exp) in _token_cache.items() if exp <= now]
+                for k in expired:
+                    _token_cache.pop(k, None)
+                if len(_token_cache) >= _TOKEN_CACHE_MAX:
+                    _token_cache.clear()
+            _token_cache[cache_key] = (parsed, now + _TOKEN_CACHE_TTL)
+        return dict(parsed)
     except Exception:
         return None
 

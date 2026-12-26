@@ -96,18 +96,32 @@ function renderActiveJob(job) {
   }
 }
 
-async function downloadMdByKey(cacheKey, titleFallback = "podcast") {
-  const resp = await fetch(`${cfg.apiBase}/api/items/${encodeURIComponent(cacheKey)}/md`, {
-    headers: { "X-API-Key": cfg.accessToken },
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const blob = await resp.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${(titleFallback || cacheKey).replace(/[\\/*?:"<>|]/g, "_").slice(0, 60)}.md`;
-  a.click();
-  URL.revokeObjectURL(url);
+async function downloadMdByKey(cacheKey, titleFallback = "podcast", btnEl = null) {
+  const orig = btnEl ? btnEl.textContent : "";
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "下载中..."; }
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/items/${encodeURIComponent(cacheKey)}/md`, {
+      headers: { "X-API-Key": cfg.accessToken },
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(titleFallback || cacheKey).replace(/[\\/*?:"<>|]/g, "_").slice(0, 60)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    if (btnEl) {
+      btnEl.textContent = "已下载 ✓";
+      setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 1200);
+    }
+  } catch (err) {
+    if (btnEl) {
+      btnEl.textContent = "失败";
+      setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 1500);
+    }
+    throw err;
+  }
 }
 
 async function copyMdByKey(cacheKey) {
@@ -148,13 +162,20 @@ function renderHistoryList() {
     b.onclick = () => chrome.tabs.create({ url: b.dataset.doc });
   });
   listEl.querySelectorAll("[data-dl]").forEach((b) => {
-    b.onclick = () => downloadMdByKey(b.dataset.dl, b.dataset.title);
+    b.onclick = () => downloadMdByKey(b.dataset.dl, b.dataset.title, b).catch(() => {});
   });
   listEl.querySelectorAll("[data-cp]").forEach((b) => {
     b.onclick = async () => {
-      await copyMdByKey(b.dataset.cp);
-      b.textContent = "已复制 ✓";
-      setTimeout(() => { b.textContent = "复制"; }, 1200);
+      const orig = b.textContent;
+      b.disabled = true;
+      b.textContent = "复制中...";
+      try {
+        await copyMdByKey(b.dataset.cp);
+        b.textContent = "已复制 ✓";
+      } catch {
+        b.textContent = "失败";
+      }
+      setTimeout(() => { b.textContent = orig; b.disabled = false; }, 1200);
     };
   });
 }
@@ -165,7 +186,12 @@ async function loadHistory() {
     listEl.innerHTML = `<div class="hint">请先在「设置」Tab 填入云端地址和访问口令。</div>`;
     return;
   }
-  listEl.innerHTML = `<div class="hint">正在读取云端历史...</div>`;
+  // Render cached history immediately (0 ms), then refresh silently in background
+  if (allHistory.length) {
+    renderHistoryList();
+  } else {
+    listEl.innerHTML = `<div class="hint">正在读取云端历史...</div>`;
+  }
   try {
     const resp = await fetch(`${cfg.apiBase}/api/items?limit=50`, {
       headers: { "X-API-Key": cfg.accessToken },
@@ -173,9 +199,12 @@ async function loadHistory() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     allHistory = data.items || [];
+    chrome.storage.local.set({ historyCache: { items: allHistory, ts: Date.now(), apiBase: cfg.apiBase } });
     renderHistoryList();
   } catch (err) {
-    listEl.innerHTML = `<div class="err-text">读取失败：${escapeHtml(err.message)}</div>`;
+    if (!allHistory.length) {
+      listEl.innerHTML = `<div class="err-text">读取失败：${escapeHtml(err.message)}</div>`;
+    }
   }
 }
 
@@ -213,7 +242,7 @@ $("submitBtn").onclick = async () => {
 $("openConsoleResultBtn").onclick = () => cfg.apiBase && chrome.tabs.create({ url: cfg.apiBase });
 $("openConsoleHistBtn").onclick = () => cfg.apiBase && chrome.tabs.create({ url: cfg.apiBase });
 $("openDocBtn").onclick = () => currentResult?.drive_url && chrome.tabs.create({ url: currentResult.drive_url });
-$("downloadMdBtn").onclick = () => currentResult?.cache_key && downloadMdByKey(currentResult.cache_key, currentResult.title);
+$("downloadMdBtn").onclick = () => currentResult?.cache_key && downloadMdByKey(currentResult.cache_key, currentResult.title, $("downloadMdBtn")).catch(() => {});
 $("copyMdBtn").onclick = async () => {
   if (!currentResult) return;
   await navigator.clipboard.writeText(currentResult.markdown || currentResult.transcript || "");
@@ -234,10 +263,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 async function init() {
-  const saved = await chrome.storage.local.get(["apiBase", "accessToken", "provider", "activeJob"]);
+  const saved = await chrome.storage.local.get(["apiBase", "accessToken", "provider", "activeJob", "historyCache"]);
   cfg.apiBase = (saved.apiBase || "").replace(/\/+$/, "");
   cfg.accessToken = saved.accessToken || "";
   cfg.provider = saved.provider || "auto";
+  if (saved.historyCache && saved.historyCache.apiBase === cfg.apiBase && Array.isArray(saved.historyCache.items)) {
+    allHistory = saved.historyCache.items;
+  }
   $("apiBase").value = cfg.apiBase;
   $("accessToken").value = cfg.accessToken;
   $("provider").value = cfg.provider;
