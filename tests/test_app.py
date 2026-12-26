@@ -1,4 +1,4 @@
-"""Unit tests for AutoPodTranscript v2 cloud backend."""
+"""Unit tests for AutoPodTranscript v2 private cloud backend."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ class TestResolver(unittest.TestCase):
 class TestCache(unittest.TestCase):
     def test_cache_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = os.path.join(tmp, "test.db")
+            db = os.path.join(tmp, "test.json")
             c = PodcastCache(db_path=db)
             c.save_transcript(
                 {
@@ -107,22 +107,69 @@ class TestCache(unittest.TestCase):
             self.assertEqual(len(c.list_transcripts(5)), 1)
 
 
-class TestAPIAndMCP(unittest.TestCase):
-    def test_health_and_mcp_tools(self) -> None:
-        client = TestClient(app)
-        h = client.get("/health")
-        self.assertEqual(h.status_code, 200)
-        self.assertEqual(h.json()["status"], "ok")
+class TestAPIAndMCPAuth(unittest.TestCase):
+    def setUp(self) -> None:
+        self.orig_token = os.environ.get("AUTOPOD_ACCESS_TOKEN")
+        self.client = TestClient(app)
 
-        init_resp = client.post(
+    def tearDown(self) -> None:
+        if self.orig_token is None:
+            os.environ.pop("AUTOPOD_ACCESS_TOKEN", None)
+        else:
+            os.environ["AUTOPOD_ACCESS_TOKEN"] = self.orig_token
+
+    def test_fail_closed_when_token_unset(self) -> None:
+        os.environ.pop("AUTOPOD_ACCESS_TOKEN", None)
+        self.assertEqual(self.client.get("/health").status_code, 200)
+        self.assertFalse(self.client.get("/health").json()["auth_configured"])
+        self.assertEqual(self.client.get("/docs").status_code, 404)
+        self.assertEqual(self.client.get("/openapi.json").status_code, 404)
+        self.assertEqual(self.client.get("/api/items").status_code, 503)
+        self.assertEqual(
+            self.client.post("/api/resolve", json={"url": "https://example.com/feed.xml"}).status_code,
+            503,
+        )
+        self.assertEqual(
+            self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code,
+            503,
+        )
+
+    def test_unauthorized_when_missing_or_wrong_token(self) -> None:
+        os.environ["AUTOPOD_ACCESS_TOKEN"] = "secret-test-token"
+        self.assertEqual(self.client.get("/api/items").status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/items", headers={"X-API-Key": "wrong"}).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/mcp",
+                headers={"Authorization": "Bearer wrong"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            ).status_code,
+            401,
+        )
+
+    def test_authorized_api_and_mcp_tools(self) -> None:
+        os.environ["AUTOPOD_ACCESS_TOKEN"] = "secret-test-token"
+        h = self.client.get("/health")
+        self.assertEqual(h.status_code, 200)
+        self.assertTrue(h.json()["auth_configured"])
+
+        items_resp = self.client.get("/api/items", headers={"X-API-Key": "secret-test-token"})
+        self.assertEqual(items_resp.status_code, 200)
+
+        init_resp = self.client.post(
             "/mcp",
+            headers={"Authorization": "Bearer secret-test-token"},
             json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
         )
         self.assertEqual(init_resp.status_code, 200)
         self.assertEqual(init_resp.json()["result"]["serverInfo"]["name"], "autopodtranscript-mcp")
 
-        tools_resp = client.post(
+        tools_resp = self.client.post(
             "/mcp",
+            headers={"X-API-Key": "secret-test-token"},
             json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         )
         self.assertEqual(tools_resp.status_code, 200)

@@ -1,4 +1,5 @@
 const apiBaseInput = document.getElementById("apiBase");
+const accessTokenInput = document.getElementById("accessToken");
 const podUrlInput = document.getElementById("podUrl");
 const providerSelect = document.getElementById("provider");
 const processBtn = document.getElementById("processBtn");
@@ -11,8 +12,9 @@ const openDriveBtn = document.getElementById("openDriveBtn");
 let lastDriveUrl = "";
 
 async function init() {
-  const saved = await chrome.storage.sync.get(["apiBase", "provider"]);
+  const saved = await chrome.storage.local.get(["apiBase", "accessToken", "provider"]);
   if (saved.apiBase) apiBaseInput.value = saved.apiBase;
+  if (saved.accessToken) accessTokenInput.value = saved.accessToken;
   if (saved.provider) providerSelect.value = saved.provider;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -25,10 +27,18 @@ function setStatus(msg) {
   statusEl.textContent = msg;
 }
 
-async function pollJob(apiBase, jobId) {
+function authHeaders(token, json = false) {
+  const headers = { "X-API-Key": token };
+  if (json) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+async function pollJob(apiBase, token, jobId) {
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 2500));
-    const resp = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`);
+    const resp = await fetch(`${apiBase}/api/jobs/${encodeURIComponent(jobId)}`, {
+      headers: authHeaders(token),
+    });
     if (!resp.ok) throw new Error(`查询任务失败: HTTP ${resp.status}`);
     const data = await resp.json();
     if (data.status === "completed" && data.result) {
@@ -44,11 +54,16 @@ async function pollJob(apiBase, jobId) {
 
 processBtn.addEventListener("click", async () => {
   const apiBase = apiBaseInput.value.trim().replace(/\/+$/, "");
+  const accessToken = accessTokenInput.value.trim();
   const podUrl = podUrlInput.value.trim();
   const provider = providerSelect.value;
 
   if (!apiBase) {
-    setStatus("请先填写你的云端服务地址（例如 https://xxx.run.app）。");
+    setStatus("请先填写你的私有云端服务地址。");
+    return;
+  }
+  if (!accessToken) {
+    setStatus("请先填写访问口令 (AUTOPOD_ACCESS_TOKEN)。");
     return;
   }
   if (!podUrl) {
@@ -56,7 +71,7 @@ processBtn.addEventListener("click", async () => {
     return;
   }
 
-  await chrome.storage.sync.set({ apiBase, provider });
+  await chrome.storage.local.set({ apiBase, accessToken, provider });
   processBtn.disabled = true;
   resultBox.style.display = "none";
   openDriveBtn.style.display = "none";
@@ -66,7 +81,7 @@ processBtn.addEventListener("click", async () => {
   try {
     const resp = await fetch(`${apiBase}/api/process`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders(accessToken, true),
       body: JSON.stringify({ url: podUrl, provider, async_mode: true }),
     });
     if (!resp.ok) {
@@ -77,7 +92,7 @@ processBtn.addEventListener("click", async () => {
     let result = job;
     if (job.job_id) {
       setStatus("任务已入队，正在解析音频并转录...");
-      result = await pollJob(apiBase, job.job_id);
+      result = await pollJob(apiBase, accessToken, job.job_id);
     }
     markdownEl.value = result.markdown || "";
     resultBox.style.display = "block";

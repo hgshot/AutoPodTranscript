@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AutoPodTranscript v2 — 播客链接一键解析与逐字稿云端服务</title>
+  <title>AutoPodTranscript v2 — 私有播客链接解析与逐字稿服务</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -18,7 +18,6 @@
       --text-muted: #8b919a;
       --border: #2a2f37;
       --success: #5cb87a;
-      --danger: #e06c75;
       --radius: 12px;
       --radius-sm: 8px;
     }
@@ -107,7 +106,7 @@
       display: inline-flex;
       align-items: center;
       gap: 0.35rem;
-      padding: 0.2rem 0.65rem;
+      padding: 0.22rem 0.7rem;
       font-size: 0.75rem;
       font-weight: 500;
       border-radius: 999px;
@@ -152,6 +151,16 @@
       font-size: 0.92rem;
     }
 
+    .notice {
+      margin-top: 0.95rem;
+      padding: 0.85rem 1rem;
+      border-radius: var(--radius-sm);
+      background: rgba(232,168,74,0.08);
+      border: 1px solid rgba(232,168,74,0.3);
+      font-size: 0.84rem;
+      color: var(--text);
+    }
+
     .live-links {
       display: flex;
       flex-wrap: wrap;
@@ -180,89 +189,6 @@
       text-decoration: none;
     }
 
-    .pill-link.primary {
-      background: rgba(232,168,74,0.12);
-      border-color: rgba(232,168,74,0.45);
-      color: var(--accent);
-    }
-
-    /* 在线解析测试器 */
-    .resolve-form {
-      display: flex;
-      gap: 0.6rem;
-      margin-top: 0.85rem;
-    }
-
-    .resolve-form input {
-      flex: 1;
-      min-width: 0;
-      padding: 0.65rem 0.85rem;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border);
-      background: var(--bg-deep);
-      color: var(--text);
-      font-size: 0.88rem;
-      outline: none;
-    }
-
-    .resolve-form input:focus {
-      border-color: var(--accent-dim);
-    }
-
-    .btn {
-      padding: 0.65rem 1.15rem;
-      border: none;
-      border-radius: var(--radius-sm);
-      background: var(--accent);
-      color: #14120f;
-      font-size: 0.88rem;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: opacity 0.2s;
-    }
-
-    .btn:hover { opacity: 0.92; }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-    #resolveResult {
-      display: none;
-      margin-top: 1rem;
-      padding: 1rem;
-      border-radius: var(--radius-sm);
-      background: var(--bg-deep);
-      border: 1px solid var(--border);
-      font-size: 0.85rem;
-    }
-
-    #resolveResult.error {
-      border-color: rgba(224,108,117,0.5);
-      color: var(--danger);
-    }
-
-    #resolveResult h4 {
-      font-size: 0.95rem;
-      color: var(--text);
-      margin-bottom: 0.4rem;
-    }
-
-    #resolveResult .meta {
-      color: var(--text-muted);
-      font-size: 0.8rem;
-      margin-bottom: 0.6rem;
-    }
-
-    #resolveResult .notes {
-      color: var(--text-muted);
-      max-height: 160px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-      border-top: 1px solid var(--border);
-      padding-top: 0.6rem;
-      margin-top: 0.6rem;
-    }
-
-    /* 特性网格 */
     .features {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -308,7 +234,6 @@
       color: var(--text-muted);
     }
 
-    /* 表格 */
     .table-wrap {
       overflow-x: auto;
     }
@@ -401,10 +326,6 @@
     a:hover {
       text-decoration: underline;
     }
-
-    @media (max-width: 560px) {
-      .resolve-form { flex-direction: column; }
-    }
   </style>
 </head>
 <body>
@@ -417,30 +338,21 @@
       <div class="logo">
         <div class="logo-icon">🎙️</div>
       </div>
-      <div><span class="badge">● v2 云端优先 · Cloud Run 在线运行</span></div>
+      <div><span class="badge">🔒 v2 私有自用架构 · 仅作项目介绍</span></div>
       <h1>AutoPodTranscript</h1>
-      <p class="tagline">小宇宙 / Apple Podcasts / RSS 一键解析 · 双免费层 AI 转录 · MCP · 浏览器插件 · Google Docs</p>
+      <p class="tagline">小宇宙 / Apple Podcasts / RSS 一键解析 · Gemini / Groq 双后端 · MCP · 浏览器插件 · Google Docs</p>
     </header>
 
     <section class="card">
       <p>
-        不用再手动找 RSS、不用再等本地慢速 Whisper。直接丢进<strong>小宇宙单集、Apple Podcasts 或 RSS 链接</strong>，自动提取音频直链、Shownotes 与官方字幕，并衔接 <strong>Google AI Studio (Gemini)</strong> 与 <strong>Groq Whisper</strong> 双免费层后端，让 Antigravity / Claude / 浏览器 / 手机端 Gemini App 都能立刻开始讨论。
+        AutoPodTranscript 是一套面向个人自部署的播客处理流水线。直接传入<strong>小宇宙单集、Apple Podcasts 或 RSS 链接</strong>，自动提取音频直链、Shownotes 与官方字幕，并衔接 <strong>Google AI Studio (Gemini)</strong> 与 <strong>Groq Whisper</strong> 生成摘要与逐字稿，打通桌面 Agent、浏览器插件与手机端 Gemini App。
       </p>
-      <div class="live-links">
-        <a class="pill-link primary" href="https://autopod-transcript.cloud.run" target="_blank" rel="noopener">🌐 autopod-transcript.cloud.run</a>
-        <a class="pill-link" href="https://autopod-transcript.cloud.run/health" target="_blank" rel="noopener">GET /health</a>
-        <a class="pill-link" href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">📦 GitHub 仓库</a>
+      <div class="notice">
+        🔒 <strong>安全说明</strong>：本页面仅用于项目功能与自部署架构介绍，<strong>不提供任何公开可调用的在线测试入口</strong>。所有 API 与 MCP 接口默认强制要求私有访问口令（<code>AUTOPOD_ACCESS_TOKEN</code>），未配置时服务自动拒绝访问（Fail-Closed）。
       </div>
-    </section>
-
-    <h2 class="section-title">在线试一下（免 Key 解析链接）</h2>
-    <section class="card">
-      <p>输入任意小宇宙单集、Apple Podcasts 或 RSS 链接，直接测试云端 <code>POST /api/resolve</code> 提取标题、Shownotes 与音频直链：</p>
-      <form class="resolve-form" id="resolveForm">
-        <input id="podUrl" type="url" required placeholder="https://www.xiaoyuzhoufm.com/episode/..." />
-        <button class="btn" id="resolveBtn" type="submit">解析链接</button>
-      </form>
-      <div id="resolveResult" role="status"></div>
+      <div class="live-links">
+        <a class="pill-link" href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">📦 查看 GitHub 源码</a>
+      </div>
     </section>
 
     <h2 class="section-title">核心能力</h2>
@@ -462,177 +374,123 @@
       <article class="feature">
         <div class="feature-icon">🤖</div>
         <div>
-          <h3>双免费层 AI 转录</h3>
-          <p>同时接入 Google AI Studio（长音频原生理解）与 Groq Whisper（≤24MB 极速逐字稿），自动回退。</p>
+          <h3>双后端 AI 转录</h3>
+          <p>支持 Google AI Studio（长音频原生理解）与 Groq Whisper（≤24MB 极速逐字稿），按需启用或自动回退。</p>
         </div>
       </article>
       <article class="feature">
         <div class="feature-icon">🧩</div>
         <div>
-          <h3>内置 MCP 端点</h3>
-          <p>原生暴露 <code>POST /mcp</code>，支持 Antigravity、Claude、Cursor 等 Agent 直接丢链接调用。</p>
+          <h3>受鉴权保护的 MCP 端点</h3>
+          <p>暴露 <code>POST /mcp</code>（须携带 <code>X-API-Key</code> 或 Bearer Token），供 Antigravity、Claude、Cursor 等调用。</p>
         </div>
       </article>
       <article class="feature">
         <div class="feature-icon">🌐</div>
         <div>
           <h3>浏览器插件</h3>
-          <p>仓库自带 Manifest V3 扩展（<code>extension/</code>），当前单集页一键解析、复制 Markdown。</p>
+          <p>自带 Manifest V3 扩展（<code>extension/</code>），口令仅保存于本机 <code>chrome.storage.local</code>。</p>
         </div>
       </article>
       <article class="feature">
         <div class="feature-icon">📄</div>
         <div>
           <h3>Google Docs / Drive 备份</h3>
-          <p>支持将文稿同步为 Google Doc 或 <code>.md</code>，方便手机 Gemini App <code>@Google Drive</code> 讨论。</p>
+          <p>支持同步为 Google Doc 或 <code>.md</code>，方便手机 Gemini App <code>@Google Drive</code> 讨论。</p>
         </div>
       </article>
     </div>
 
-    <h2 class="section-title">API 与 MCP 接口</h2>
+    <h2 class="section-title">私有 API 与 MCP 接口（均需鉴权）</h2>
     <section class="card table-wrap">
       <table>
         <thead>
           <tr>
             <th>端点</th>
+            <th>鉴权</th>
             <th>用途</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><code>GET /health</code></td>
-            <td>健康检查与 Gemini / Groq 后端配置状态</td>
+            <td>公开（仅状态）</td>
+            <td>健康检查与配置布尔状态（不含密钥或内容）</td>
           </tr>
           <tr>
             <td><code>POST /api/resolve</code></td>
-            <td>解析小宇宙 / Apple Podcasts / RSS 链接，提取元数据与音频直链（免 Key）</td>
+            <td><code>X-API-Key</code> / Bearer</td>
+            <td>解析小宇宙 / Apple Podcasts / RSS 链接与音频直链</td>
           </tr>
           <tr>
             <td><code>POST /api/process</code></td>
-            <td>单集解析 + 官方字幕短路 / AI 转录 + 缓存 + 可选 Google Doc 备份（支持 <code>async_mode</code>）</td>
+            <td><code>X-API-Key</code> / Bearer</td>
+            <td>解析 + 官方字幕短路 / AI 转录 + 缓存 + 可选 Google Doc 备份</td>
           </tr>
           <tr>
             <td><code>GET /api/jobs/{job_id}</code></td>
+            <td><code>X-API-Key</code> / Bearer</td>
             <td>查询异步任务状态与结果</td>
           </tr>
           <tr>
             <td><code>GET /api/items</code></td>
-            <td>列出最近已缓存的播客单集记录</td>
+            <td><code>X-API-Key</code> / Bearer</td>
+            <td>列出最近已缓存的单集记录</td>
           </tr>
           <tr>
             <td><code>POST /mcp</code></td>
+            <td><code>X-API-Key</code> / Bearer</td>
             <td>JSON-RPC 2.0 MCP 工具：<code>resolve_podcast</code>、<code>get_podcast_transcript</code>、<code>list_recent_podcasts</code></td>
           </tr>
         </tbody>
       </table>
     </section>
 
-    <h2 class="section-title">三个使用场景</h2>
+    <h2 class="section-title">自部署与三个使用场景</h2>
     <ul class="steps">
       <li class="step-item">
         <h3>1. MCP Agent（Antigravity / Claude / Cursor）</h3>
-        <p>在支持远程 HTTP MCP 的客户端里填入以下地址：</p>
+        <p>在支持远程 HTTP MCP 的客户端里填入你自己的部署地址与访问口令：</p>
         <pre>{
   "mcpServers": {
     "autopod": {
-      "url": "https://autopod-transcript.cloud.run/mcp"
+      "url": "https://&lt;your-service&gt;/mcp",
+      "headers": {
+        "Authorization": "Bearer &lt;YOUR_AUTOPOD_ACCESS_TOKEN&gt;"
+      }
     }
   }
 }</pre>
       </li>
       <li class="step-item">
         <h3>2. 浏览器插件（Manifest V3）</h3>
-        <p>打开 <code>chrome://extensions/</code> → 开启「开发者模式」→ 加载已解压的 <code>extension/</code> 目录 → 填入云端地址 <code>https://autopod-transcript.cloud.run</code>，在小宇宙或 Apple Podcasts 单集页点击图标即可一键解析。</p>
+        <p>打开 <code>chrome://extensions/</code> → 开启「开发者模式」→ 加载 <code>extension/</code> 目录 → 在弹窗填入你的私有服务地址与访问口令，即可在小宇宙或 Apple Podcasts 单集页一键解析。</p>
       </li>
       <li class="step-item">
         <h3>3. 手机端 Gemini App（快捷指令 → Google Doc）</h3>
-        <p>小宇宙 / Apple Podcasts 点击「分享」→ 触发快捷指令发送 <code>POST /api/process</code>（JSON: <code>{"url": "...", "save_to_drive": true, "as_google_doc": true}</code>，请求头附带 Google OAuth Bearer Token）→ 自动存为 Google Doc → 在 Gemini App 内 <code>@Google Drive</code> 选中该文稿即可开聊。</p>
+        <p>小宇宙 / Apple Podcasts 点击「分享」→ 快捷指令发送 <code>POST /api/process</code>，请求头带 <code>X-API-Key: &lt;YOUR_AUTOPOD_ACCESS_TOKEN&gt;</code>（如需自动写入 Google Doc，再附加 <code>X-Google-Access-Token</code>）→ 完成后在 Gemini App 中 <code>@Google Drive</code> 选中该文稿即可开聊。</p>
       </li>
     </ul>
 
-    <h2 class="section-title">保留 v1 本地批量 RSS 下载脚本</h2>
+    <h2 class="section-title">本地运行（v2 服务 / v1 批量脚本）</h2>
     <section class="card">
-      <p>原有的 <code>autopod.py</code> 依然完整保留，适合批量下载 RSS 音频到本地硬盘或 NAS 归档：</p>
-      <pre><span class="comment"># 安装完整依赖（含 Google Drive 本地同步）</span>
-pip install -r requirements.txt
+      <pre><span class="comment"># 运行 v2 私有云端服务（必须设置 AUTOPOD_ACCESS_TOKEN）</span>
+pip install -r requirements-cloud.txt
+export AUTOPOD_ACCESS_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export GEMINI_API_KEY="your-gemini-key"
+python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080
 
-<span class="comment"># 编辑 autopod.py 顶部配置后运行</span>
+<span class="comment"># 或继续使用 v1 本地批量 RSS 下载脚本</span>
+pip install -r requirements.txt
 python autopod.py</pre>
     </section>
 
     <footer>
       <p>
-        源码与详细文档见 <a href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">hgshot/AutoPodTranscript</a>
-        · 默认备用域名：<a href="https://autopod-transcript-498523907656.asia-south1.run.app" target="_blank" rel="noopener">run.app</a>
-        · 请勿将 API Key、<code>client_secrets.json</code> 或 <code>token.json</code> 提交至公开仓库
+        源码与说明见 <a href="https://github.com/hgshot/AutoPodTranscript" target="_blank" rel="noopener">hgshot/AutoPodTranscript</a>
+        · 已关闭 <code>/docs</code>、<code>/openapi.json</code> 与通配 CORS · 请勿提交任何密钥、私有域名或凭证文件
       </p>
     </footer>
   </div>
-
-  <script>
-    const form = document.getElementById("resolveForm");
-    const urlInput = document.getElementById("podUrl");
-    const btn = document.getElementById("resolveBtn");
-    const resultEl = document.getElementById("resolveResult");
-
-    const API_BASE = "https://autopod-transcript.cloud.run";
-
-    function fmtDuration(sec) {
-      if (!sec) return "未知";
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
-      return `${m}:${String(s).padStart(2, "0")}`;
-    }
-
-    function escapeHtml(str) {
-      return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const url = urlInput.value.trim();
-      if (!url) return;
-
-      btn.disabled = true;
-      resultEl.style.display = "block";
-      resultEl.className = "";
-      resultEl.textContent = "正在解析链接...";
-
-      try {
-        const resp = await fetch(`${API_BASE}/api/resolve`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.detail || `HTTP ${resp.status}`);
-        }
-        const audioLink = data.audio_url
-          ? `<a href="${escapeHtml(data.audio_url)}" target="_blank" rel="noopener">打开音频直链</a>`
-          : "无音频直链";
-        const transcriptBadge = data.transcript_url
-          ? ` · <a href="${escapeHtml(data.transcript_url)}" target="_blank" rel="noopener">发现官方字幕</a>`
-          : "";
-        resultEl.innerHTML = `
-          <h4>${escapeHtml(data.title)}</h4>
-          <div class="meta">
-            播客：${escapeHtml(data.podcast_title || "未知")} · 平台：${escapeHtml(data.platform)} · 时长：${fmtDuration(data.duration_seconds)}<br />
-            ${audioLink}${transcriptBadge}
-          </div>
-          ${data.shownotes ? `<div class="notes">${escapeHtml(data.shownotes)}</div>` : ""}
-        `;
-      } catch (err) {
-        resultEl.className = "error";
-        resultEl.textContent = `解析失败：${err.message}`;
-      } finally {
-        btn.disabled = false;
-      }
-    });
-  </script>
 </body>
 </html>

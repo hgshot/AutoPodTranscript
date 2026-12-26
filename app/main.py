@@ -1,21 +1,25 @@
-"""FastAPI cloud service for AutoPodTranscript.
+"""FastAPI cloud service for AutoPodTranscript (Private-by-Default).
 
-Exposes:
-- REST API for Browser Extension & Mobile Shortcuts (/api/resolve, /api/process, /api/jobs, /api/items)
-- Built-in Streamable HTTP MCP endpoint (/mcp) for Antigravity / Claude / Cursor
-- Static landing page (/)
+Security model:
+- All functional API and MCP endpoints require AUTOPOD_ACCESS_TOKEN via
+  `X-API-Key: <token>` or `Authorization: Bearer <token>` (fail-closed:
+  returns 503 if AUTOPOD_ACCESS_TOKEN is unset, 401 if missing/invalid).
+- Interactive OpenAPI/Swagger UI (/docs, /redoc, /openapi.json) is disabled.
+- Wildcard CORS is disabled; browser extensions use manifest host_permissions.
+- Static landing page (/) contains documentation only — no live demo API form.
 """
 
 from __future__ import annotations
 
+import hmac
+import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -29,16 +33,11 @@ executor = ThreadPoolExecutor(max_workers=2)
 
 app = FastAPI(
     title="AutoPodTranscript Cloud",
-    description="Unified Podcast Link Resolver + Dual Free-Tier AI Transcriber (Gemini & Groq) + MCP + Google Drive Backup",
-    version="2.0.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    description="Private Podcast Link Resolver + Dual Free-Tier AI Transcriber (Gemini & Groq) + MCP + Google Drive Backup",
+    version="2.1.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -56,11 +55,29 @@ class ProcessRequest(BaseModel):
     drive_folder_id: str | None = Field(default=None, description="可选 Google Drive 文件夹 ID")
 
 
-def _extract_bearer(req: Request) -> str | None:
-    auth = req.headers.get("Authorization") or ""
+def _extract_provided_token(req: Request) -> str:
+    api_key = (req.headers.get("X-API-Key") or "").strip()
+    if api_key:
+        return api_key
+    auth = (req.headers.get("Authorization") or "").strip()
     if auth.lower().startswith("bearer "):
-        return auth[7:].strip() or None
-    return None
+        return auth[7:].strip()
+    return ""
+
+
+def _verify_access_token(request: Request) -> None:
+    expected = (os.getenv("AUTOPOD_ACCESS_TOKEN") or "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Service is locked: AUTOPOD_ACCESS_TOKEN is not configured.",
+        )
+    provided = _extract_provided_token(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: valid X-API-Key or Bearer token required.",
+        )
 
 
 def _run_job(
@@ -97,15 +114,16 @@ def root() -> Any:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
+        "auth_required": True,
+        "auth_configured": bool((os.getenv("AUTOPOD_ACCESS_TOKEN") or "").strip()),
         "backends": {
             "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
             "groq_configured": bool(os.getenv("GROQ_API_KEY")),
         },
-        "mcp_endpoint": "/mcp",
     }
 
 
-@app.post("/api/resolve")
+@app.post("/api/resolve", dependencies=[Depends(_verify_access_token)])
 def api_resolve(payload: ResolveRequest) -> dict[str, Any]:
     try:
         ep = resolve_podcast(payload.url)
@@ -114,9 +132,9 @@ def api_resolve(payload: ResolveRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/process")
+@app.post("/api/process", dependencies=[Depends(_verify_access_token)])
 def api_process(payload: ProcessRequest, request: Request) -> Any:
-    drive_token = _extract_bearer(request) or request.headers.get("X-Google-Access-Token")
+    drive_token = (request.headers.get("X-Google-Access-Token") or "").strip() or None
     if payload.async_mode:
         job_id = uuid.uuid4().hex[:16]
         cache.create_job(job_id, payload.url, provider=payload.provider)
@@ -142,7 +160,7 @@ def api_process(payload: ProcessRequest, request: Request) -> Any:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", dependencies=[Depends(_verify_access_token)])
 def api_get_job(job_id: str) -> dict[str, Any]:
     job = cache.get_job(job_id)
     if not job:
@@ -153,13 +171,13 @@ def api_get_job(job_id: str) -> dict[str, Any]:
     return job
 
 
-@app.get("/api/items")
+@app.get("/api/items", dependencies=[Depends(_verify_access_token)])
 def api_list_items(limit: int = 20) -> dict[str, Any]:
     return {"items": cache.list_transcripts(limit=limit)}
 
 
 # ---------------------------------------------------------------------------
-# Lightweight MCP Server endpoint (JSON-RPC 2.0 over HTTP POST /mcp)
+# Private MCP Server endpoint (JSON-RPC 2.0 over HTTP POST /mcp)
 # ---------------------------------------------------------------------------
 
 MCP_TOOLS = [
@@ -208,7 +226,7 @@ def _mcp_error(req_id: Any, code: int, message: str) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
 
 
-@app.post("/mcp")
+@app.post("/mcp", dependencies=[Depends(_verify_access_token)])
 async def mcp_endpoint(request: Request) -> JSONResponse:
     try:
         body = await request.json()
@@ -225,7 +243,7 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "autopodtranscript-mcp", "version": "2.0.0"},
+                "serverInfo": {"name": "autopodtranscript-mcp", "version": "2.1.0"},
             },
         )
     if method == "notifications/initialized":
@@ -238,8 +256,6 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
         try:
             if name == "resolve_podcast":
                 ep = resolve_podcast(args["url"])
-                import json
-
                 return _mcp_result(
                     req_id,
                     {"content": [{"type": "text", "text": json.dumps(ep.to_dict(), ensure_ascii=False, indent=2)}]},
@@ -256,8 +272,6 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
                     {"content": [{"type": "text", "text": rec.get("markdown", "")}]},
                 )
             if name == "list_recent_podcasts":
-                import json
-
                 items = cache.list_transcripts(limit=int(args.get("limit", 10)))
                 return _mcp_result(
                     req_id,

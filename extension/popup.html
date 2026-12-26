@@ -69,8 +69,11 @@
 <body>
   <h1>🎙️ AutoPodTranscript</h1>
 
-  <label for="apiBase">云端服务地址</label>
-  <input id="apiBase" type="url" placeholder="https://autopod-transcript.cloud.run" />
+  <label for="apiBase">私有云端服务地址</label>
+  <input id="apiBase" type="url" placeholder="https://your-service.cloud.run" />
+
+  <label for="accessToken">访问口令 (X-API-Key，仅保存在本机)</label>
+  <input id="accessToken" type="password" placeholder="粘贴你的 AUTOPOD_ACCESS_TOKEN" />
 
   <label for="podUrl">当前播客链接（可手动粘贴小宇宙 / Apple / RSS）</label>
   <input id="podUrl" type="url" placeholder="https://www.xiaoyuzhoufm.com/episode/..." />
