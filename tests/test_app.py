@@ -208,5 +208,110 @@ class TestAPIWorkbenchAndAuth(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/items/{cid}", headers=hdr).status_code, 200)
 
 
+class TestTranscriberAndDriveFolder(unittest.TestCase):
+    def test_format_timestamped_transcript_preserves_utf8_and_punctuation(self) -> None:
+        from app.transcriber import format_timestamped_transcript
+
+        seg1 = "你好世界"
+        punc = "。"
+        seg2 = "欢迎收听本期节目"
+        full_text = f"  {seg1}{punc}{seg2}"
+        # Compute exact UTF-8 byte indices matching leading whitespace and inter-word punctuation
+        b_lead = len("  ".encode("utf-8"))
+        b_seg1_end = b_lead + len(seg1.encode("utf-8"))
+        b_seg2_start = b_seg1_end + len(punc.encode("utf-8"))
+        b_seg2_end = b_seg2_start + len(seg2.encode("utf-8"))
+        anns = [
+            {
+                "type": "word_info",
+                "start_index": b_lead,
+                "end_index": b_seg1_end,
+                "start_offset": "0.5s",
+                "end_offset": "10.0s",
+            },
+            {
+                "type": "word_info",
+                "start_index": b_seg2_start,
+                "end_index": b_seg2_end,
+                "start_offset": "31.0s",
+                "end_offset": "36.0s",
+            },
+        ]
+        out = format_timestamped_transcript(full_text, anns)
+        self.assertEqual(out, "[00:00] 你好世界。\n\n[00:31] 欢迎收听本期节目")
+
+    def test_drive_sync_folder_hierarchy_and_move(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from app.drive_sync import ROOT_FOLDER_NAME, sync_episode_to_google_doc
+
+        calls: list[tuple[str, str, dict]] = []
+
+        def fake_get(url: str, **kwargs):
+            calls.append(("GET", url, kwargs))
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/old-doc-id"):
+                resp.json.return_value = {"parents": ["old-folder-id"]}
+            else:
+                # Simulate neither folder exists yet
+                resp.json.return_value = {"files": []}
+            return resp
+
+        def fake_post(url: str, **kwargs):
+            calls.append(("POST", url, kwargs))
+            resp = MagicMock()
+            resp.status_code = 200
+            payload = kwargs.get("json") or {}
+            if payload.get("name") == ROOT_FOLDER_NAME:
+                resp.json.return_value = {"id": "root-folder-id"}
+            elif payload.get("name") == "大内密谈":
+                resp.json.return_value = {"id": "show-folder-id"}
+            elif payload.get("name") == "未分类节目":
+                resp.json.return_value = {"id": "uncat-folder-id"}
+            else:
+                resp.json.return_value = {"id": "new-doc-id", "name": "Ep", "webViewLink": "https://docs.google.com/document/d/new-doc-id/edit"}
+            return resp
+
+        def fake_patch(url: str, **kwargs):
+            calls.append(("PATCH", url, kwargs))
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {"id": "old-doc-id", "name": "Ep", "webViewLink": "https://docs.google.com/document/d/old-doc-id/edit"}
+            return resp
+
+        with patch("app.drive_sync.requests.get", side_effect=fake_get), \
+             patch("app.drive_sync.requests.post", side_effect=fake_post), \
+             patch("app.drive_sync.requests.patch", side_effect=fake_patch):
+            res = sync_episode_to_google_doc(
+                access_token="tok",
+                title="测试单集",
+                markdown="# 测试\n\n正文",
+                podcast_title="大内密谈",
+                existing_doc_id="old-doc-id",
+            )
+            self.assertTrue(res["updated"])
+            self.assertEqual(res["folder_path"], "播客文字稿/大内密谈")
+            # Root query checks 'root' in parents
+            root_q = calls[0][2]["params"]["q"]
+            self.assertIn("name = '播客文字稿'", root_q)
+            self.assertIn("'root' in parents", root_q)
+            # Show folder created under root-folder-id
+            show_create = [c for c in calls if c[0] == "POST" and (c[2].get("json") or {}).get("name") == "大内密谈"][0]
+            self.assertEqual(show_create[2]["json"]["parents"], ["root-folder-id"])
+            # Existing doc moved from old-folder-id to show-folder-id
+            move_call = [c for c in calls if c[0] == "PATCH" and "old-doc-id" in c[1] and "addParents" in (c[2].get("params") or {})][0]
+            self.assertEqual(move_call[2]["params"]["addParents"], "show-folder-id")
+            self.assertEqual(move_call[2]["params"]["removeParents"], "old-folder-id")
+
+            res2 = sync_episode_to_google_doc(
+                access_token="tok",
+                title="无节目名单集",
+                markdown="# 测试",
+                podcast_title="",
+            )
+            self.assertFalse(res2["updated"])
+            self.assertEqual(res2["folder_path"], "播客文字稿/未分类节目")
+
+
 if __name__ == "__main__":
     unittest.main()

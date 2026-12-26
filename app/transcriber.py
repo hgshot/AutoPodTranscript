@@ -1,12 +1,13 @@
 """Dual free-tier transcription + AI metadata/topic classification backends.
 
 Supports:
-1. Google AI Studio (Gemini API REST, default gemini-3.5-flash-lite with 404
-   fallback to gemini-flash-latest) — handles long audio natively via File API.
-2. Groq Whisper API (whisper-large-v3-turbo) — fast verbatim transcription
-   (<=24 MB free tier; auto-fallback to Gemini when exceeded).
-3. Structured metadata & open custom topic classification (cheap text-only call
-   using title + podcast + summary, never re-sending 160K full transcripts).
+1. Google AI Studio `gemini-transcribe-1` via Interactions API (primary!) —
+   true word-for-word verbatim speech-to-text up to 8 hours with word-level
+   timestamps (zero skipping, zero jumping to the outro). Falls back to
+   `gemini-3.5-flash-lite` / `gemini-flash-latest` if Interactions API fails.
+2. Fast text-only `gemini-3.5-flash-lite` pass after verbatim transcription to
+   generate structured summary + key points + category/hosts/guests/topics.
+3. Groq Whisper API (`whisper-large-v3-turbo`) — fast verbatim fallback for <=24 MB.
 """
 
 from __future__ import annotations
@@ -207,6 +208,240 @@ def _gemini_delete_file(api_key: str, file_name: str) -> None:
         pass
 
 
+def _parse_offset_seconds(val: str) -> float:
+    if not val:
+        return 0.0
+    s = str(val).strip().rstrip("s")
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _fmt_ts(sec: float) -> str:
+    total = max(0, int(sec))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def format_timestamped_transcript(full_text: str, annotations: list[dict[str, Any]]) -> str:
+    """Group verbatim text into readable paragraphs with exact [MM:SS] timestamps."""
+    source_text = full_text or ""
+    words = [a for a in (annotations or []) if a.get("type") == "word_info"]
+    if not words or not source_text.strip():
+        return source_text.strip()
+
+    raw_bytes = source_text.encode("utf-8")
+    paragraphs: list[str] = []
+    para_start_sec = _parse_offset_seconds(words[0].get("start_offset", ""))
+    para_byte_start = int(words[0].get("start_index", 0))
+    last_end_sec = para_start_sec
+
+    for idx, w in enumerate(words):
+        start_sec = _parse_offset_seconds(w.get("start_offset", ""))
+        end_sec = _parse_offset_seconds(w.get("end_offset", ""))
+        gap = start_sec - last_end_sec
+        elapsed = start_sec - para_start_sec
+
+        # Split on long pause (>=2.2s) or at sentence boundary after >=28s
+        prev_byte_end = int(words[idx - 1].get("end_index", para_byte_start)) if idx > 0 else para_byte_start
+        cur_byte_start = int(w.get("start_index", prev_byte_end))
+        split_byte = max(para_byte_start, prev_byte_end, cur_byte_start)
+        seg_slice = raw_bytes[para_byte_start:split_byte].decode("utf-8", errors="ignore").strip()
+        is_sent_end = bool(seg_slice) and seg_slice[-1] in "。！？!?."
+        if idx > 0 and seg_slice and ((gap >= 2.2 and elapsed >= 8.0) or (elapsed >= 28.0 and is_sent_end) or elapsed >= 55.0):
+            paragraphs.append(f"[{_fmt_ts(para_start_sec)}] {seg_slice}")
+            para_start_sec = start_sec
+            para_byte_start = split_byte
+
+        last_end_sec = max(last_end_sec, end_sec)
+
+    tail = raw_bytes[para_byte_start:].decode("utf-8", errors="ignore").strip()
+    if tail:
+        paragraphs.append(f"[{_fmt_ts(para_start_sec)}] {tail}")
+    return "\n\n".join(paragraphs) if paragraphs else source_text.strip()
+
+
+def _transcribe_via_interactions(
+    api_key: str,
+    file_uri: str,
+    mime_type: str,
+    model_name: str = "gemini-transcribe-1",
+    progress_cb: ProgressCB | None = None,
+) -> tuple[str, str]:
+    """Use Gemini Transcribe 1 (Interactions API, background mode) for true verbatim long-form ASR."""
+    if progress_cb:
+        progress_cb("transcribing", 50, f"正在提交 {model_name} 异步完整逐字转录任务（最长支持 8 小时，不跳段）...")
+
+    body = {
+        "model": model_name,
+        "background": True,
+        "input": [{"type": "audio", "uri": file_uri, "mime_type": mime_type}],
+        "generation_config": {
+            "transcription_config": {
+                "language_codes": [],
+                "mode": {"type": "verbatim", "timestamp_granularities": ["word"]},
+            }
+        },
+    }
+    t0 = time.time()
+    deadline = t0 + 420
+    transient = (429, 500, 502, 503, 504)
+    data: dict[str, Any] = {}
+    status = ""
+    last_err = ""
+
+    for job_attempt in range(2):
+        resp = None
+        for attempt in range(3):
+            resp = requests.post(
+                f"{GEMINI_API_BASE}/v1beta/interactions",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=body,
+                timeout=120,
+            )
+            if resp.status_code not in transient or attempt == 2:
+                break
+            time.sleep(2 * (attempt + 1))
+        assert resp is not None
+        if resp.status_code >= 400:
+            last_err = f"{model_name} 提交失败 HTTP {resp.status_code}: {resp.text[:300]}"
+            print(f"[transcriber] {last_err}", flush=True)
+            if job_attempt == 0 and resp.status_code in transient and time.time() < deadline - 60:
+                time.sleep(3)
+                continue
+            raise RuntimeError(last_err)
+        data = resp.json()
+
+        # Poll background interaction until completion
+        interaction_id = data.get("id", "")
+        status = str(data.get("status") or "").lower()
+        print(
+            f"[transcriber] {model_name} job_attempt={job_attempt+1} id={interaction_id} status={status} mime={mime_type}",
+            flush=True,
+        )
+        poll_errors = 0
+        while status in ("in_progress", "processing", "queued", "running") and interaction_id and time.time() < deadline:
+            time.sleep(4)
+            elapsed = int(time.time() - t0)
+            if progress_cb:
+                pct = min(74, 52 + int(elapsed / 8))
+                progress_cb("transcribing", pct, f"{model_name} 正在逐字转录中（已耗时 {elapsed}s）...")
+            poll = requests.get(
+                f"{GEMINI_API_BASE}/v1beta/interactions/{interaction_id}",
+                headers={"x-goog-api-key": api_key},
+                timeout=30,
+            )
+            if poll.status_code in transient and poll_errors < 4:
+                poll_errors += 1
+                time.sleep(2)
+                continue
+            if poll.status_code >= 400:
+                raise RuntimeError(f"{model_name} 轮询失败 HTTP {poll.status_code}: {poll.text[:300]}")
+            poll_errors = 0
+            data = poll.json()
+            status = str(data.get("status") or "").lower()
+
+        if status in ("completed", "complete", "succeeded") or not status:
+            break
+
+        detail = json.dumps(
+            {k: v for k, v in data.items() if k != "steps"},
+            ensure_ascii=False,
+        )[:600]
+        last_err = f"{model_name} 转录状态异常: {status} | detail={detail}"
+        print(f"[transcriber] {last_err}", flush=True)
+        if job_attempt == 0 and time.time() < deadline - 90:
+            time.sleep(3)
+            continue
+        raise RuntimeError(last_err)
+
+    if status and status not in ("completed", "complete", "succeeded"):
+        raise RuntimeError(last_err or f"{model_name} 转录状态异常: {status}")
+
+    blocks: list[str] = []
+    for step in data.get("steps") or []:
+        for content in step.get("content") or []:
+            t = content.get("text") or ""
+            if not t:
+                continue
+            anns = [a for a in (content.get("annotations") or []) if a.get("type") == "word_info"]
+            blocks.append(format_timestamped_transcript(t, anns) if anns else t.strip())
+
+    formatted = "\n\n".join(b for b in blocks if b).strip()
+    if not formatted:
+        raise RuntimeError(f"{model_name} 返回了空文稿。")
+    print(
+        f"[transcriber] {model_name} completed in {int(time.time() - t0)}s chars={len(formatted)}",
+        flush=True,
+    )
+    return formatted, model_name
+
+
+def _summarize_transcript(
+    api_key: str,
+    episode: PodcastEpisode,
+    transcript: str,
+    progress_cb: ProgressCB | None = None,
+) -> str:
+    """Generate a high-signal Markdown summary with real timestamps from the full transcript."""
+    if progress_cb:
+        progress_cb("transcribing", 76, "正在基于完整逐字稿生成核心摘要与关键观点...")
+
+    # Sample evenly across the entire transcript if very long so intro, middle, and ending are all covered
+    max_chars = 60_000
+    if len(transcript) <= max_chars:
+        excerpt = transcript
+    else:
+        chunk = max_chars // 4
+        total = len(transcript)
+        excerpt = "\n\n...(中略)...\n\n".join(
+            [
+                transcript[:chunk],
+                transcript[total // 3 : total // 3 + chunk],
+                transcript[(2 * total) // 3 : (2 * total) // 3 + chunk],
+                transcript[-chunk:],
+            ]
+        )
+
+    prompt = (
+        f"请根据以下播客《{episode.podcast_title or '未知播客'}》单集《{episode.title}》的完整逐字稿（含真实时间戳），"
+        "直接从 `## 核心摘要与关键观点` 开始输出 Markdown（不要添加开场寒暄语）：\n\n"
+        "## 核心摘要与关键观点\n"
+        "- 先用 3~5 句话完整概括本期主题、结构与结论\n"
+        "- 再按时间顺序梳理 6~10 个核心观点、故事或段落（务必原样保留文稿中真实的时间戳 `[MM:SS]` 或 `[HH:MM:SS]`，不要删掉小时位）\n\n"
+        "以下是逐字稿内容：\n"
+        f"{excerpt}"
+    )
+    try:
+        summary, _ = _gemini_generate_content(
+            api_key,
+            [{"text": prompt}],
+            temperature=0.2,
+            timeout=120,
+        )
+        cleaned = summary.strip()
+        if "## 核心摘要与关键观点" in cleaned:
+            cleaned = "## 核心摘要与关键观点" + cleaned.split("## 核心摘要与关键观点", 1)[1]
+        return cleaned.strip()
+    except Exception as exc:
+        print(f"[transcriber] summary generation failed: {exc}", flush=True)
+        return ""
+
+
+def _transcribe_models() -> list[str]:
+    primary = (os.getenv("GEMINI_TRANSCRIBE_MODEL") or "gemini-transcribe-1").strip()
+    candidates = [primary, "gemini-3.5-transcribe"]
+    seen: list[str] = []
+    for m in candidates:
+        if m and m not in seen:
+            seen.append(m)
+    return seen
+
+
 def transcribe_with_gemini(
     filepath: str,
     mime_type: str,
@@ -220,21 +455,56 @@ def transcribe_with_gemini(
         raise RuntimeError("未配置 GEMINI_API_KEY，无法使用 Google AI Studio 后端。")
 
     if progress_cb:
-        progress_cb("transcribing", 45, "正在上传音频到 Gemini File API...")
+        progress_cb("transcribing", 42, "正在上传音频到 Gemini File API...")
     uploaded = _gemini_upload_file(key, filepath, mime_type, episode.title)
     file_uri = uploaded.get("uri", "")
     file_name = uploaded.get("name", "")
+    print(
+        f"[transcriber] uploaded {file_name} local_bytes={os.path.getsize(filepath)} "
+        f"remote_bytes={uploaded.get('sizeBytes')} mime={uploaded.get('mimeType')} sha={uploaded.get('sha256Hash')}",
+        flush=True,
+    )
     try:
+        # Primary path: dedicated long-form verbatim ASR models (fail over on UNAVAILABLE spikes)
+        asr_errors: list[str] = []
+        asr_candidates = _transcribe_models()
+        for idx, transcribe_model in enumerate(asr_candidates):
+            try:
+                if idx > 0 and progress_cb:
+                    progress_cb("transcribing", 50, f"主引擎繁忙，切换至备用逐字引擎 {transcribe_model}...")
+                transcript, used_model = _transcribe_via_interactions(
+                    key,
+                    file_uri,
+                    mime_type,
+                    model_name=transcribe_model,
+                    progress_cb=progress_cb,
+                )
+                summary = _summarize_transcript(key, episode, transcript, progress_cb=progress_cb)
+                return TranscriptResult(
+                    provider="gemini",
+                    model=used_model,
+                    transcript=transcript,
+                    summary=summary,
+                )
+            except Exception as asr_exc:
+                print(f"[transcriber] {transcribe_model} failed: {asr_exc}", flush=True)
+                asr_errors.append(f"{transcribe_model}: {asr_exc}")
+
+        joined = " | ".join(asr_errors)
+        if episode.duration_seconds > 1200:
+            raise RuntimeError(
+                f"长音频专用转录引擎暂未成功完成（为避免跳段/复读，已停止回退 Flash）：{joined}"
+            )
         if progress_cb:
-            progress_cb("transcribing", 60, "Gemini 正在听写音频并生成摘要与文稿...")
+            progress_cb("transcribing", 58, "逐字引擎繁忙，回退至 Flash 模式...")
         prompt = (
-            f"你是一位专业的播客整理助手。请根据这段音频（节目：《{episode.podcast_title or '未知播客'}》，"
-            f"单集：《{episode.title}》），输出以下两个部分，使用清晰的 Markdown：\n\n"
-            "## 核心摘要与关键观点\n"
-            "- 用 3~5 句话概括本期主题与结论\n"
-            "- 列出最重要的 5~8 个观点或金句（尽量附带大致时间点 [MM:SS]）\n\n"
-            "## 整理文稿\n"
-            "按话题分段并尽量保留对话/论述细节、标注时间点与说话人切换，忠实于原音频内容，不要编造。"
+            f"你是一位专业速记员。请将这段音频（节目：《{episode.podcast_title or '未知播客'}》，"
+            f"单集：《{episode.title}》，总时长约 {episode.duration_seconds // 60} 分钟）"
+            "从 00:00 到结尾**完整逐字逐句转录**。\n"
+            "严格要求：\n"
+            "1. 严禁总结、严禁跳过任何中间段落、严禁提前跳到结尾。\n"
+            "2. 按自然段落标注时间戳 [MM:SS]。\n"
+            "3. 先输出 `## 核心摘要与关键观点`（5~8 条），再输出 `## 整理文稿`（完整逐字内容）。\n"
         )
         full_text, used_model = _gemini_generate_content(
             key,
@@ -243,17 +513,15 @@ def transcribe_with_gemini(
                 {"text": prompt},
             ],
             model=model,
-            temperature=0.2,
+            temperature=0.1,
             timeout=360,
         )
-
         summary = ""
         transcript = full_text
         if "## 整理文稿" in full_text:
             head, tail = full_text.split("## 整理文稿", 1)
             summary = head.strip()
-            transcript = ("## 整理文稿" + tail).strip()
-
+            transcript = tail.strip()
         return TranscriptResult(
             provider="gemini",
             model=used_model,

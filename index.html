@@ -1010,7 +1010,8 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080</pre>
         $("detailOpenDocLink").href = res.url;
         $("detailOpenDocLink").classList.remove("hidden");
         $("detailSyncDocBtn").textContent = "更新 Google Doc";
-        showBanner(res.updated ? "✅ 已原地更新同一份 Google Doc（链接不变）。" : "✅ 已创建 Google Doc 并归档至 AutoPodTranscript 文件夹！");
+        const fpath = res.folder_path ? `「${res.folder_path}/」` : "「播客文字稿/<节目名称>/」";
+        showBanner(res.updated ? `✅ 已原地更新 Google Doc（链接不变），位于 ${fpath}。` : `✅ 已创建 Google Doc 并归档至 ${fpath}！`);
         loadUsage();
       } catch (err) {
         if (/401|Invalid Credentials|UNAUTHENTICATED/i.test(err.message)) {
